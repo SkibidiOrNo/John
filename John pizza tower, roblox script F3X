@@ -27,7 +27,6 @@ local function makeBtn(parent, txt, size, pos, col, ts)
 	return b
 end
 
--- Find Fork3X / F3X endpoint (used ONLY for the Pizzaface entity + flipbook particle)
 local targetKeywords = { "fork3x", "forkf3x", "fork", "building tools", "f3x", "btools" }
 local function findForkF3XEndpoint()
 	for _, kw in ipairs(targetKeywords) do
@@ -47,24 +46,22 @@ local function findForkF3XEndpoint()
 	return nil
 end
 
--- Top HUD & Pizza Time Banner
 local topBar = Instance.new("Frame")
 topBar.Size, topBar.Position, topBar.BackgroundTransparency, topBar.Parent = UDim2.new(0, 560, 0, 42), UDim2.new(0.5, -280, 0, 46), 1, screenGui
 
 local btnStartPT   = makeBtn(topBar, "Start R6 Rig & Course", UDim2.new(0, 185, 0, 38), UDim2.new(0, 0, 0, 0), Color3.fromRGB(220, 65, 45), 14)
 local btnLapPortal = makeBtn(topBar, "Enter Lap 2 Portal", UDim2.new(0, 155, 0, 38), UDim2.new(0, 193, 0, 0), Color3.fromRGB(165, 55, 215), 14)
 local btnResetAll  = makeBtn(topBar, "Clear / Reset", UDim2.new(0, 125, 0, 38), UDim2.new(0, 356, 0, 0), Color3.fromRGB(75, 85, 100), 14)
-
 btnLapPortal.Visible = false
 
 local timerBanner = Instance.new("TextLabel")
-timerBanner.Size = UDim2.new(0, 340, 0, 48)
-timerBanner.Position = UDim2.new(0.5, -170, 0, 94)
+timerBanner.Size = UDim2.new(0, 370, 0, 48)
+timerBanner.Position = UDim2.new(0.5, -185, 0, 94)
 timerBanner.BackgroundColor3 = Color3.fromRGB(32, 18, 18)
 timerBanner.BackgroundTransparency = 0.15
 timerBanner.TextColor3 = Color3.fromRGB(255, 220, 65)
 timerBanner.Font = Enum.Font.FredokaOne
-timerBanner.TextSize = 22
+timerBanner.TextSize = 20
 timerBanner.Text = "SMASH PILLAR JOHN TO START!"
 timerBanner.Visible = false
 timerBanner.Parent = screenGui
@@ -73,42 +70,39 @@ local timerStroke = Instance.new("UIStroke", timerBanner)
 timerStroke.Thickness = 2.5
 timerStroke.Color = Color3.fromRGB(235, 55, 45)
 
--- Mobile / Action Pad
+-- Mobile / Action Pad (Shift / Mach Dash is now a Toggle Button!)
 local actionPad = Instance.new("Frame")
 actionPad.Size, actionPad.Position, actionPad.BackgroundTransparency, actionPad.Visible, actionPad.Parent = UDim2.new(0, 172, 0, 270), UDim2.new(1, -186, 1, -286), 1, false, screenGui
 
-local btnMach   = makeBtn(actionPad, "MACH DASH\n(Shift)", UDim2.new(0, 166, 0, 56), UDim2.new(0, 0, 0, 0), Color3.fromRGB(235, 135, 30), 15)
+local btnMach   = makeBtn(actionPad, "MACH: OFF\n(Shift Toggle)", UDim2.new(0, 166, 0, 56), UDim2.new(0, 0, 0, 0), Color3.fromRGB(80, 90, 105), 14)
 local btnGrab   = makeBtn(actionPad, "GRAB (E)", UDim2.new(0, 80, 0, 48), UDim2.new(0, 0, 0, 62), Color3.fromRGB(215, 65, 65), 14)
 local btnPound  = makeBtn(actionPad, "POUND (C)", UDim2.new(0, 80, 0, 48), UDim2.new(0, 86, 0, 62), Color3.fromRGB(70, 130, 220), 14)
 local btnTaunt  = makeBtn(actionPad, "TAUNT (F)", UDim2.new(0, 166, 0, 42), UDim2.new(0, 0, 0, 116), Color3.fromRGB(165, 75, 210), 14)
 local btnJump   = makeBtn(actionPad, "JUMP / SUPER JUMP", UDim2.new(0, 166, 0, 74), UDim2.new(0, 0, 0, 164), Color3.fromRGB(55, 175, 85), 15)
 
--- Game State
 local active = false
 local pizzaTime = false
 local lapNumber = 1
 local timeLeft = 90
 local johnAlive = true
-local machHolding = false
-local machTier = 0 -- 0 = walk, 1 = jog, 2 = mach 2, 3 = mach 3, 4 = mach 4
+local machToggle = false
+local currentSpeed = 16
+local machTier = 0
 local isGroundPounding = false
 local isGrabDashing = false
 local isTaunting = false
 local tauntEnd = 0
 local savedPlayerCF = nil
 
--- Local Course Folder (Pillar John, Breakable Walls, John Blocks, Lap Portal)
 local courseFolder = nil
 local pillarJohnModel = nil
 local lapPortalPart = nil
 local breakableWalls = {}
 local johnBlocks = {}
 
--- Fork3X-Only Pizzaface Part + Flipbook Particle
 local pizzafacePart = nil
 local pizzafacePos = Vector3.zero
 local pizzafaceActive = false
--- Flipbook sprite sheet ID for Pizzaface (4x4 animated grid)
 local PIZZAFACE_FLIPBOOK_ID = "rbxassetid://14842087644"
 
 local function cleanupFork3XPizzaface(ep)
@@ -120,7 +114,6 @@ local function cleanupFork3XPizzaface(ep)
 	end
 end
 
--- Spawns ONLY the Pizzaface entity using Fork3X + attaches Flipbook ParticleEmitter
 local function spawnFork3XPizzaface(ep, spawnPos)
 	cleanupFork3XPizzaface(ep)
 	if not ep then return end
@@ -137,8 +130,6 @@ local function spawnFork3XPizzaface(ep, spawnPos)
 				ep:InvokeServer("SyncCollision", { { Part = part, CanCollide = false } })
 				ep:InvokeServer("SyncTransparency", { { Part = part, Transparency = 1 } })
 				ep:InvokeServer("SyncResize", { { Part = part, CFrame = CFrame.new(spawnPos), Size = Vector3.new(6, 6, 1) } })
-
-				-- Create Flipbook ParticleEmitter on the Pizzaface part via Fork3X
 				ep:InvokeServer("CreateParticles", { { Part = part } })
 				ep:InvokeServer("SyncParticle", { {
 					Part = part,
@@ -159,16 +150,77 @@ local function spawnFork3XPizzaface(ep, spawnPos)
 		end)
 	end
 end
-
 local customR6 = nil
 local r6Joints = {}
+local btoolsR6Parts = {} -- Maps each R6 limb to a real server-replicated Btools part so other players see your rig!
 
-local function buildCustomR6Rig(spawnCF)
+local R6_BTOOLS_DEFS = {
+	{ Name = "Torso",     Size = Vector3.new(2, 2, 1),     Color = Color3.fromRGB(235, 235, 240) },
+	{ Name = "Head",      Size = Vector3.new(1.3, 1.3, 1.3), Color = Color3.fromRGB(255, 210, 165), Decal = "rbxassetid://83017053" },
+	{ Name = "ChefHat",   Size = Vector3.new(1.5, 1.1, 1.5), Color = Color3.fromRGB(250, 250, 255) },
+	{ Name = "Left Arm",  Size = Vector3.new(1, 2, 1),     Color = Color3.fromRGB(255, 210, 165) },
+	{ Name = "Right Arm", Size = Vector3.new(1, 2, 1),     Color = Color3.fromRGB(255, 210, 165) },
+	{ Name = "Left Leg",  Size = Vector3.new(1, 2, 1),     Color = Color3.fromRGB(25, 25, 32) },
+	{ Name = "Right Leg", Size = Vector3.new(1, 2, 1),     Color = Color3.fromRGB(25, 25, 32) },
+}
+
+local function destroyBtoolsR6Parts(ep)
+	local list = {}
+	for _, entry in pairs(btoolsR6Parts) do
+		if entry.part then table.insert(list, entry.part) end
+	end
+	btoolsR6Parts = {}
+	if #list > 0 and ep then
+		task.spawn(function() pcall(function() ep:InvokeServer("Remove", list) end) end)
+	end
+end
+
+local function spawnBtoolsR6Visuals(ep, spawnCF)
+	destroyBtoolsR6Parts(ep)
+	if not ep then return end
+	local anchorBatch, colBatch, matBatch, colorBatch, resizeBatch, texCreateBatch, texSyncBatch = {}, {}, {}, {}, {}, {}, {}
+	local pending = #R6_BTOOLS_DEFS
+
+	for _, def in ipairs(R6_BTOOLS_DEFS) do
+		task.spawn(function()
+			local ok, part = pcall(function() return ep:InvokeServer("CreatePart", "Normal", spawnCF, workspace) end)
+			if ok and part then
+				part.CanCollide = false
+				btoolsR6Parts[def.Name] = { part = part, def = def, cf = spawnCF }
+				table.insert(anchorBatch, { Part = part, Anchored = true })
+				table.insert(colBatch, { Part = part, CanCollide = false })
+				table.insert(matBatch, { Part = part, Material = Enum.Material.SmoothPlastic })
+				table.insert(colorBatch, { Part = part, Color = def.Color, UnionColoring = true })
+				table.insert(resizeBatch, { Part = part, CFrame = spawnCF, Size = def.Size })
+				if def.Decal then
+					table.insert(texCreateBatch, { Part = part, Face = Enum.NormalId.Front, TextureType = "Decal" })
+					table.insert(texSyncBatch, { Part = part, Face = Enum.NormalId.Front, TextureType = "Decal", Texture = def.Decal })
+				end
+			end
+			pending -= 1
+		end)
+	end
+
+	task.spawn(function()
+		while pending > 0 do task.wait() end
+		pcall(function()
+			if #anchorBatch > 0 then ep:InvokeServer("SyncAnchor", anchorBatch) end
+			if #colBatch > 0 then ep:InvokeServer("SyncCollision", colBatch) end
+			if #matBatch > 0 then ep:InvokeServer("SyncMaterial", matBatch) end
+			if #colorBatch > 0 then ep:InvokeServer("SyncColor", colorBatch) end
+			if #resizeBatch > 0 then ep:InvokeServer("SyncResize", resizeBatch) end
+			if #texCreateBatch > 0 then ep:InvokeServer("CreateTextures", texCreateBatch); ep:InvokeServer("SyncTexture", texSyncBatch) end
+		end)
+	end)
+end
+
+-- Local invisible R6 driver rig for physics & Motor6D animation math
+local function buildCustomR6Rig(spawnCF, ep)
 	if customR6 and customR6.Parent then customR6:Destroy() end
 	r6Joints = {}
 
 	local rig = Instance.new("Model")
-	rig.Name = "PizzaTower_CustomR6"
+	rig.Name = "PizzaTower_R6Driver"
 
 	local hrp = Instance.new("Part")
 	hrp.Name = "HumanoidRootPart"
@@ -179,41 +231,41 @@ local function buildCustomR6Rig(spawnCF)
 	hrp.Parent = rig
 
 	local hum = Instance.new("Humanoid")
-	hum.RigType = Enum.HumanoidRigType.R6
-	hum.WalkSpeed = 20
-	hum.JumpPower = 56
+	hum.RigType = Enum.RigType.R6
+	hum.WalkSpeed = 16
+	hum.JumpPower = 58
 	hum.HipHeight = 0
 	hum.Parent = rig
 
+	local hideLocal = (ep ~= nil) -- Hide local driver parts when Btools server parts are active so there's no double-render
 	local function makeLimb(name, size, col)
 		local p = Instance.new("Part")
 		p.Name = name
 		p.Size = size
 		p.Color = col
 		p.Material = Enum.Material.SmoothPlastic
-		p.TopSurface = Enum.SurfaceType.Smooth
-		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.Transparency = hideLocal and 1 or 0
 		p.CanCollide = false
 		p.Parent = rig
 		return p
 	end
 
-	local torso = makeLimb("Torso", Vector3.new(2, 2, 1), Color3.fromRGB(235, 235, 240)) -- Classic white tank/shirt
+	local torso = makeLimb("Torso", Vector3.new(2, 2, 1), Color3.fromRGB(235, 235, 240))
 	local head  = makeLimb("Head",  Vector3.new(2, 1, 1), Color3.fromRGB(255, 210, 165))
 	local lArm  = makeLimb("Left Arm",  Vector3.new(1, 2, 1), Color3.fromRGB(255, 210, 165))
 	local rArm  = makeLimb("Right Arm", Vector3.new(1, 2, 1), Color3.fromRGB(255, 210, 165))
-	local lLeg  = makeLimb("Left Leg",  Vector3.new(1, 2, 1), Color3.fromRGB(25, 25, 32))   -- Classic black pants
+	local lLeg  = makeLimb("Left Leg",  Vector3.new(1, 2, 1), Color3.fromRGB(25, 25, 32))
 	local rLeg  = makeLimb("Right Leg", Vector3.new(1, 2, 1), Color3.fromRGB(25, 25, 32))
 
-	local headMesh = Instance.new("SpecialMesh", head)
-	headMesh.MeshType = Enum.MeshType.Head
-	headMesh.Scale = Vector3.new(1.25, 1.25, 1.25)
+	if not hideLocal then
+		local headMesh = Instance.new("SpecialMesh", head)
+		headMesh.MeshType = Enum.MeshType.Head
+		headMesh.Scale = Vector3.new(1.25, 1.25, 1.25)
+		local face = Instance.new("Decal", head)
+		face.Face = Enum.NormalId.Front
+		face.Texture = "rbxassetid://83017053"
+	end
 
-	local face = Instance.new("Decal", head)
-	face.Face = Enum.NormalId.Front
-	face.Texture = "rbxassetid://83017053"
-
-	-- Chef Hat on the R6 Head
 	local chefHat = makeLimb("ChefHat", Vector3.new(1.5, 1.1, 1.5), Color3.fromRGB(250, 250, 255))
 	local hatWeld = Instance.new("WeldConstraint", head)
 	hatWeld.Part0, hatWeld.Part1 = head, chefHat
@@ -239,10 +291,10 @@ local function buildCustomR6Rig(spawnCF)
 	rig.PrimaryPart = hrp
 	rig.Parent = workspace
 	customR6 = rig
+	spawnBtoolsR6Visuals(ep, spawnCF)
 	return rig, hrp, hum
 end
 
--- Builds Pillar John, Breakable Walls, John Escape Blocks, and Lap 2 Portal
 local function buildEscapeCourse(startCF)
 	if courseFolder and courseFolder.Parent then courseFolder:Destroy() end
 	breakableWalls = {}
@@ -268,7 +320,6 @@ local function buildEscapeCourse(startCF)
 		return p
 	end
 
-	-- 1. Lap 2 Portal near the start
 	lapPortalPart = makeBlock("Lap2Portal", Vector3.new(8, 11, 2), startCF * CFrame.new(0, 5.5, 16), Color3.fromRGB(175, 45, 235), Enum.Material.Neon, 0.35, false)
 	local pBillboard = Instance.new("BillboardGui", lapPortalPart)
 	pBillboard.Size = UDim2.new(0, 180, 0, 50)
@@ -277,21 +328,18 @@ local function buildEscapeCourse(startCF)
 	local pLbl = Instance.new("TextLabel", pBillboard)
 	pLbl.Size, pLbl.BackgroundTransparency, pLbl.Text, pLbl.TextColor3, pLbl.Font, pLbl.TextSize = UDim2.new(1, 0, 1, 0), 1, "LAP 2 PORTAL", Color3.fromRGB(235, 130, 255), Enum.Font.FredokaOne, 22
 
-	-- 2. Breakable Metal/Marble Walls along the hallway (shatter on Mach 2+ or Ground Pound!)
 	for i = 1, 3 do
 		local wallCF = startCF * CFrame.new(0, 5, -35 * i)
 		local wall = makeBlock("BreakableWall_" .. i, Vector3.new(14, 10, 3), wallCF, Color3.fromRGB(165, 155, 145), Enum.Material.Cobblestone, 0, true)
 		table.insert(breakableWalls, wall)
 	end
 
-	-- 3. John Blocks (Solid during normal run, become ghostly pass-through during Pizza Time!)
 	for i = 1, 2 do
 		local jbCF = startCF * CFrame.new(18, 5, -50 * i)
 		local jb = makeBlock("JohnBlock_" .. i, Vector3.new(12, 10, 4), jbCF, Color3.fromRGB(120, 75, 165), Enum.Material.Granite, 0, true)
 		table.insert(johnBlocks, jb)
 	end
 
-	-- 4. PILLAR JOHN at the end of the course!
 	local johnCF = startCF * CFrame.new(0, 0, -145)
 	local johnModel = Instance.new("Model")
 	johnModel.Name = "PillarJohn"
@@ -335,7 +383,6 @@ local function shatterPartDebris(part)
 		game:GetService("Debris"):AddItem(d, 1.8)
 	end
 end
-
 local function triggerPizzaTime(ep, spawnStartPos)
 	if pizzaTime then return end
 	pizzaTime = true
@@ -345,7 +392,6 @@ local function triggerPizzaTime(ep, spawnStartPos)
 	timerBanner.Visible = true
 	btnLapPortal.Visible = true
 
-	-- Shatter Pillar John!
 	if pillarJohnModel and pillarJohnModel.Parent then
 		for _, p in ipairs(pillarJohnModel:GetDescendants()) do
 			if p:IsA("BasePart") then shatterPartDebris(p) end
@@ -353,7 +399,6 @@ local function triggerPizzaTime(ep, spawnStartPos)
 		pillarJohnModel:Destroy()
 	end
 
-	-- Flip John Escape Blocks into translucent pass-through blocks
 	for _, jb in ipairs(johnBlocks) do
 		if jb and jb.Parent then
 			jb.Transparency = 0.65
@@ -362,42 +407,38 @@ local function triggerPizzaTime(ep, spawnStartPos)
 		end
 	end
 
-	-- Spawn Fork3X Pizzaface + Flipbook Particle at Pillar John's spot!
 	spawnFork3XPizzaface(ep, spawnStartPos + Vector3.new(0, 8, -145))
 end
 
-local function enterNextLap(ep, hrp)
+local function enterNextLap(hrp)
 	if not pizzaTime then return end
 	lapNumber += 1
 	timeLeft += 35
-	timerBanner.Text = string.format("LAP %d!  TIME: %ds", lapNumber, math.ceil(timeLeft))
-	-- Teleport back to Pillar John's room for the extra lap while Pizzaface chases faster!
-	if hrp and courseFolder then
-		local portal = lapPortalPart
-		if portal then
-			hrp.CFrame = portal.CFrame * CFrame.new(0, 2, -155)
-			pizzafacePos = hrp.Position + Vector3.new(0, 12, -35)
-		end
+	if hrp and lapPortalPart then
+		hrp.CFrame = lapPortalPart.CFrame * CFrame.new(0, 2, -155)
+		pizzafacePos = hrp.Position + Vector3.new(0, 12, -35)
 	end
 end
 
 btnLapPortal.MouseButton1Click:Connect(function()
-	local ep = findForkF3XEndpoint()
 	local hrp = customR6 and customR6:FindFirstChild("HumanoidRootPart")
-	enterNextLap(ep, hrp)
+	enterNextLap(hrp)
 end)
 
--- Action Inputs (Mach Run, Grab Dash, Ground Pound, Taunt, Super Jump)
-local function setMach(on)
-	machHolding = on
-	btnMach.BackgroundColor3 = on and Color3.fromRGB(255, 85, 35) or Color3.fromRGB(235, 135, 30)
+local function toggleMachDash(force)
+	machToggle = (force ~= nil) and force or (not machToggle)
+	btnMach.Text = machToggle and "MACH: ON\n(Shift Toggle)" or "MACH: OFF\n(Shift Toggle)"
+	btnMach.BackgroundColor3 = machToggle and Color3.fromRGB(245, 110, 30) or Color3.fromRGB(80, 90, 105)
 end
-btnMach.InputBegan:Connect(function() setMach(true) end)
-btnMach.InputEnded:Connect(function() setMach(false) end)
+
+btnMach.MouseButton1Click:Connect(function()
+	toggleMachDash()
+end)
 
 local function triggerGrabDash()
 	if not active or isGrabDashing then return end
 	isGrabDashing = true
+	currentSpeed = math.max(currentSpeed, 56)
 	local hrp = customR6 and customR6:FindFirstChild("HumanoidRootPart")
 	if hrp then
 		hrp.AssemblyLinearVelocity = hrp.CFrame.LookVector * 68 + Vector3.new(0, 12, 0)
@@ -417,7 +458,7 @@ end
 local function triggerTaunt()
 	if not active then return end
 	isTaunting = true
-	tauntEnd = tick() + 0.65
+	tauntEnd = tick() + 0.6
 	local hrp = customR6 and customR6:FindFirstChild("HumanoidRootPart")
 	if hrp then
 		local flash = Instance.new("Part")
@@ -452,22 +493,21 @@ btnJump.MouseButton1Down:Connect(triggerSuperOrNormalJump)
 
 UserInputService.InputBegan:Connect(function(inp, gp)
 	if not active or gp then return end
-	if inp.KeyCode == Enum.KeyCode.LeftShift then setMach(true)
+	if inp.KeyCode == Enum.KeyCode.LeftShift then toggleMachDash()
 	elseif inp.KeyCode == Enum.KeyCode.E then triggerGrabDash()
 	elseif inp.KeyCode == Enum.KeyCode.C then triggerGroundPound()
 	elseif inp.KeyCode == Enum.KeyCode.F then triggerTaunt()
 	elseif inp.KeyCode == Enum.KeyCode.Space then triggerSuperOrNormalJump() end
-end)
-UserInputService.InputEnded:Connect(function(inp)
-	if inp.KeyCode == Enum.KeyCode.LeftShift then setMach(false) end
 end)
 
 local runConn = nil
 local function stopSession(ep)
 	active = false
 	pizzaTime = false
+	toggleMachDash(false)
 	if runConn then runConn:Disconnect(); runConn = nil end
 	cleanupFork3XPizzaface(ep)
+	destroyBtoolsR6Parts(ep)
 	if customR6 and customR6.Parent then customR6:Destroy(); customR6 = nil end
 	if courseFolder and courseFolder.Parent then courseFolder:Destroy(); courseFolder = nil end
 	timerBanner.Visible = false
@@ -491,7 +531,6 @@ local function stopSession(ep)
 	camera.CameraType = Enum.CameraType.Custom
 	if hum then camera.CameraSubject = hum end
 end
-
 local function startSession(ep)
 	stopSession(ep)
 	local char = player.Character or player.CharacterAdded:Wait()
@@ -506,12 +545,13 @@ local function startSession(ep)
 	end
 
 	local startCF = savedPlayerCF
-	local rig, r6Root, r6Hum = buildCustomR6Rig(startCF * CFrame.new(0, 3, 0))
+	local rig, r6Root, r6Hum = buildCustomR6Rig(startCF * CFrame.new(0, 3, 0), ep)
 	buildEscapeCourse(startCF)
 
 	active = true
 	pizzaTime = false
 	lapNumber = 1
+	currentSpeed = 16
 	machTier = 0
 	timerBanner.Visible = true
 	timerBanner.Text = "SMASH PILLAR JOHN TO START PIZZA TIME!"
@@ -524,32 +564,43 @@ local function startSession(ep)
 	local afterimageTimer = 0
 	local lastF3XSync = 0
 	local syncingF3X = false
+	local prevLook = r6Root.CFrame.LookVector
 
 	runConn = RunService.RenderStepped:Connect(function(dt)
 		dt = math.min(dt, 0.05)
 		if not r6Root or not r6Root.Parent then return end
 
-		-- Forward thumbstick / WASD input onto the custom R6 rig
 		r6Hum:Move(hum.MoveDirection, false)
 		if hum.Jump then triggerSuperOrNormalJump() end
 
-		-- Mach Speed Progression (Mach 1 -> Mach 2 -> Mach 3 -> Mach 4)
+		-- Smooth Pizza Tower Speed Acceleration Curve
 		local moving = r6Hum.MoveDirection.Magnitude > 0.1
-		if machHolding and moving then
-			machTier = math.min(4, machTier + dt * 2.2)
+		if moving then
+			local targetTopSpeed = machToggle and 86 or 28
+			local accelRate = machToggle and 24 or 38 -- Smooth gradual build-up through Mach 1 -> 2 -> 3 -> 4!
+			if currentSpeed < targetTopSpeed then
+				currentSpeed = math.min(targetTopSpeed, currentSpeed + accelRate * dt)
+			else
+				currentSpeed = math.max(targetTopSpeed, currentSpeed - 42 * dt)
+			end
 		else
-			machTier = math.max(0, machTier - dt * 4.5)
+			-- Decelerate smoothly when stopping
+			currentSpeed = math.max(14, currentSpeed - 75 * dt)
 		end
 
-		local speedByTier = { [0] = 22, [1] = 36, [2] = 52, [3] = 68, [4] = 84 }
-		local tierIdx = math.floor(machTier)
-		r6Hum.WalkSpeed = isTaunting and 0 or (speedByTier[tierIdx] or 22)
+		-- Compute Mach Tier from current speed (0 = Walk, 1 = Mach 1, 2 = Mach 2, 3 = Mach 3, 4 = Mach 4)
+		if currentSpeed >= 78 then machTier = 4
+		elseif currentSpeed >= 60 then machTier = 3
+		elseif currentSpeed >= 42 then machTier = 2
+		elseif currentSpeed >= 26 then machTier = 1
+		else machTier = 0 end
+
+		r6Hum.WalkSpeed = isTaunting and 0 or currentSpeed
 
 		if r6Hum.FloorMaterial ~= Enum.Material.Air then
 			isGroundPounding = false
 		end
 
-		-- Check Smash into Pillar John & Breakable Walls
 		if johnAlive and pillarJohnModel and pillarJohnModel.PrimaryPart then
 			if (r6Root.Position - pillarJohnModel.PrimaryPart.Position).Magnitude <= 9.5 then
 				triggerPizzaTime(ep, startCF.Position)
@@ -559,7 +610,7 @@ local function startSession(ep)
 		for i = #breakableWalls, 1, -1 do
 			local w = breakableWalls[i]
 			if w and w.Parent and (r6Root.Position - w.Position).Magnitude <= 8.5 then
-				if machTier >= 1.5 or isGroundPounding or isGrabDashing then
+				if machTier >= 2 or isGroundPounding or isGrabDashing then
 					shatterPartDebris(w)
 					table.remove(breakableWalls, i)
 				end
@@ -568,12 +619,18 @@ local function startSession(ep)
 
 		if pizzaTime and lapPortalPart and lapPortalPart.Parent then
 			if (r6Root.Position - lapPortalPart.Position).Magnitude <= 7.5 then
-				enterNextLap(ep, r6Root)
+				enterNextLap(r6Root)
 			end
 		end
 
-		-- Procedural R6 Animations (Idle, Walk, Mach Lean Sprint, Ground Pound, Taunt, Air)
-		animTime += dt * (8 + tierIdx * 6)
+		-- Turn banking calculation for dynamic R6 leaning
+		local curLook = r6Root.CFrame.LookVector
+		local turnCross = prevLook:Cross(curLook).Y
+		prevLook = curLook
+		local bankRoll = math.clamp(turnCross * 12, -0.45, 0.45)
+
+		-- Enhanced Procedural R6 Animations (Idle, Walk, Mach 1-2 Pump, Mach 3-4 Sonic Lean, Ground Pound Spin, Taunt)
+		animTime += dt * (6 + currentSpeed * 0.24)
 		local grounded = (r6Hum.FloorMaterial ~= Enum.Material.Air)
 
 		local rootJ = r6Joints["RootJoint"]
@@ -584,55 +641,73 @@ local function startSession(ep)
 		local rHip  = r6Joints["Right Hip"]
 
 		if isTaunting and tick() < tauntEnd then
-			-- Freeze-frame Pizza Tower Taunt pose!
-			rootJ.motor.C0 = rootJ.baseC0 * CFrame.Angles(0, 0, math.rad(25))
-			lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(0, 0, math.rad(-145))
-			rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(0, 0, math.rad(135))
-			lHip.motor.C0  = lHip.baseC0 * CFrame.Angles(0, 0, math.rad(35))
+			rootJ.motor.C0 = rootJ.baseC0 * CFrame.Angles(0, math.rad(18), math.rad(28))
+			neckJ.motor.C0 = neckJ.baseC0 * CFrame.Angles(0, 0, math.rad(-20))
+			lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(math.rad(-20), 0, math.rad(-150))
+			rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(math.rad(20), 0, math.rad(140))
+			lHip.motor.C0  = lHip.baseC0 * CFrame.Angles(0, 0, math.rad(40))
 			rHip.motor.C0  = rHip.baseC0 * CFrame.Angles(0, 0, math.rad(-25))
 		else
 			isTaunting = false
 			if isGroundPounding then
-				rootJ.motor.C0 = rootJ.baseC0 * CFrame.Angles(math.rad(-25), 0, 0)
-				lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(0, 0, math.rad(-160))
-				rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(0, 0, math.rad(160))
-				lHip.motor.C0  = lHip.baseC0 * CFrame.Angles(0, 0, math.rad(-35))
-				rHip.motor.C0  = rHip.baseC0 * CFrame.Angles(0, 0, math.rad(35))
-			elseif not grounded then
-				rootJ.motor.C0 = rootJ.baseC0 * CFrame.Angles(math.rad(15), 0, 0)
-				lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(0, 0, math.rad(-120))
-				rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(0, 0, math.rad(120))
-				lHip.motor.C0  = lHip.baseC0 * CFrame.Angles(0, 0, math.rad(45))
-				rHip.motor.C0  = rHip.baseC0 * CFrame.Angles(0, 0, math.rad(-30))
-			elseif moving then
-				local lean = math.rad(tierIdx * 11)
-				local swing = math.sin(animTime) * (0.65 + tierIdx * 0.22)
-				rootJ.motor.C0 = rootJ.baseC0 * CFrame.Angles(lean, 0, math.sin(animTime * 2) * 0.08)
-				neckJ.motor.C0 = neckJ.baseC0 * CFrame.Angles(-lean * 0.8, 0, 0)
-				lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(0, 0, swing)
-				rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(0, 0, swing)
-				lHip.motor.C0  = lHip.baseC0 * CFrame.Angles(0, 0, -swing)
-				rHip.motor.C0  = rHip.baseC0 * CFrame.Angles(0, 0, -swing)
-			else
-				local breathe = math.sin(tick() * 3.5) * 0.05
-				rootJ.motor.C0 = rootJ.baseC0 * CFrame.new(0, 0, breathe)
+				local spin = (tick() * 26) % (math.pi * 2)
+				rootJ.motor.C0 = rootJ.baseC0 * CFrame.Angles(math.rad(-22), 0, spin)
 				neckJ.motor.C0 = neckJ.baseC0
-				lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(0, 0, breathe)
-				rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(0, 0, -breathe)
+				lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(0, 0, math.rad(-165))
+				rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(0, 0, math.rad(165))
+				lHip.motor.C0  = lHip.baseC0 * CFrame.Angles(0, 0, math.rad(-40))
+				rHip.motor.C0  = rHip.baseC0 * CFrame.Angles(0, 0, math.rad(40))
+			elseif not grounded then
+				local velY = r6Root.AssemblyLinearVelocity.Y
+				local pitchAir = math.clamp(velY * 0.008, -0.35, 0.45)
+				rootJ.motor.C0 = rootJ.baseC0 * CFrame.Angles(pitchAir, bankRoll, 0)
+				neckJ.motor.C0 = neckJ.baseC0 * CFrame.Angles(-pitchAir * 0.6, 0, 0)
+				lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(math.rad(-15), 0, math.rad(-130))
+				rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(math.rad(15), 0, math.rad(130))
+				lHip.motor.C0  = lHip.baseC0 * CFrame.Angles(0, 0, math.rad(55))
+				rHip.motor.C0  = rHip.baseC0 * CFrame.Angles(0, 0, math.rad(-35))
+			elseif moving then
+				local lean = math.rad(math.min(48, (currentSpeed - 14) * 0.68))
+				local bob = math.abs(math.sin(animTime)) * (0.12 + machTier * 0.06)
+				local stride = math.sin(animTime) * math.min(1.45, 0.55 + currentSpeed * 0.013)
+
+				rootJ.motor.C0 = rootJ.baseC0 * CFrame.new(0, 0, bob) * CFrame.Angles(lean, bankRoll, math.sin(animTime) * 0.08)
+				neckJ.motor.C0 = neckJ.baseC0 * CFrame.Angles(-lean * 0.85, -bankRoll * 0.7, 0)
+
+				if machTier >= 3 then
+					-- Mach 3 & 4 Sonic Sprint: both arms swept dynamically behind the torso!
+					local armFlutter = math.sin(animTime * 2) * 0.14
+					lSh.motor.C0 = lSh.baseC0 * CFrame.Angles(math.rad(18), 0, math.rad(72) + armFlutter)
+					rSh.motor.C0 = rSh.baseC0 * CFrame.Angles(math.rad(-18), 0, math.rad(-72) - armFlutter)
+				else
+					-- Walk / Mach 1-2 energetic arm pumping
+					lSh.motor.C0 = lSh.baseC0 * CFrame.Angles(0, 0, stride * 0.95)
+					rSh.motor.C0 = rSh.baseC0 * CFrame.Angles(0, 0, stride * 0.95)
+				end
+				lHip.motor.C0 = lHip.baseC0 * CFrame.Angles(0, 0, -stride)
+				rHip.motor.C0 = rHip.baseC0 * CFrame.Angles(0, 0, -stride)
+			else
+				local breathe = math.sin(tick() * 3.8) * 0.06
+				local idleSway = math.sin(tick() * 1.9) * 0.04
+				rootJ.motor.C0 = rootJ.baseC0 * CFrame.new(0, 0, breathe) * CFrame.Angles(0, idleSway, 0)
+				neckJ.motor.C0 = neckJ.baseC0 * CFrame.Angles(0, -idleSway, math.sin(tick() * 2.5) * 0.06)
+				lSh.motor.C0   = lSh.baseC0 * CFrame.Angles(0, 0, math.rad(-8) + breathe)
+				rSh.motor.C0   = rSh.baseC0 * CFrame.Angles(0, 0, math.rad(8) - breathe)
 				lHip.motor.C0  = lHip.baseC0
 				rHip.motor.C0  = rHip.baseC0
 			end
 		end
 
-		-- Mach 2+ Afterimage Trail Effect
+		-- Mach 2+ Afterimage Trail
 		afterimageTimer += dt
-		if tierIdx >= 2 and afterimageTimer >= 0.07 then
+		if machTier >= 2 and afterimageTimer >= 0.065 then
 			afterimageTimer = 0
-			local ghostCol = (tierIdx >= 3) and Color3.fromRGB(255, 65, 65) or Color3.fromRGB(70, 215, 115)
-			for _, p in ipairs(rig:GetChildren()) do
-				if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+			local ghostCol = (machTier >= 3) and Color3.fromRGB(255, 65, 65) or Color3.fromRGB(70, 215, 115)
+			for _, entry in pairs(btoolsR6Parts) do
+				local p = entry.part
+				if p then
 					local g = Instance.new("Part")
-					g.Size, g.CFrame, g.Color, g.Material = p.Size, p.CFrame, ghostCol, Enum.Material.Neon
+					g.Size, g.CFrame, g.Color, g.Material = entry.def.Size, p.CFrame, ghostCol, Enum.Material.Neon
 					g.Transparency, g.Anchored, g.CanCollide, g.Parent = 0.55, true, false, workspace
 					TweenService:Create(g, TweenInfo.new(0.22), { Transparency = 1 }):Play()
 					game:GetService("Debris"):AddItem(g, 0.24)
@@ -640,7 +715,17 @@ local function startSession(ep)
 			end
 		end
 
-		-- Pizza Time Countdown & Fork3X Pizzaface Chaser AI
+		-- Update local CFrames on server-replicated Btools R6 parts
+		for name, entry in pairs(btoolsR6Parts) do
+			local drv = rig:FindFirstChild(name)
+			if drv and entry.part then
+				entry.cf = drv.CFrame
+				entry.part.CFrame = drv.CFrame
+			end
+		end
+
+		-- Pizza Time Timer & Pizzaface Chaser AI
+		local pfCF = nil
 		if pizzaTime then
 			timeLeft = math.max(0, timeLeft - dt)
 			timerBanner.Text = string.format("IT'S PIZZA TIME! (LAP %d)  %02d:%02d", lapNumber, math.floor(timeLeft / 60), math.floor(timeLeft % 60))
@@ -651,21 +736,30 @@ local function startSession(ep)
 				if toPlayer.Magnitude > 0.5 then
 					pizzafacePos = pizzafacePos + toPlayer.Unit * chaseSpeed * dt
 				end
-				local pfCF = CFrame.lookAt(pizzafacePos, r6Root.Position + Vector3.new(0, 2, 0))
+				pfCF = CFrame.lookAt(pizzafacePos, r6Root.Position + Vector3.new(0, 2, 0))
 				pizzafacePart.CFrame = pfCF
+			end
+		else
+			timerBanner.Text = string.format("MACH %d  |  SPEED: %d  |  SMASH PILLAR JOHN!", machTier, math.floor(currentSpeed))
+		end
 
-				-- Sync ONLY the Pizzaface entity over Fork3X
-				if ep and not syncingF3X and (os.clock() - lastF3XSync >= 0.04) then
-					lastF3XSync = os.clock()
-					syncingF3X = true
-					task.spawn(function()
-						pcall(function()
-							ep:InvokeServer("SyncResize", { { Part = pizzafacePart, CFrame = pfCF, Size = Vector3.new(6, 6, 1) } })
-						end)
-						syncingF3X = false
-					end)
+		-- Batch Sync Server-Visible Btools R6 Rig + Fork3X Pizzaface
+		if ep and not syncingF3X and (os.clock() - lastF3XSync >= 0.03) then
+			lastF3XSync = os.clock()
+			syncingF3X = true
+			local batch = {}
+			for _, entry in pairs(btoolsR6Parts) do
+				if entry.part then
+					table.insert(batch, { Part = entry.part, CFrame = entry.cf, Size = entry.def.Size })
 				end
 			end
+			if pizzafaceActive and pizzafacePart and pfCF then
+				table.insert(batch, { Part = pizzafacePart, CFrame = pfCF, Size = Vector3.new(6, 6, 1) })
+			end
+			task.spawn(function()
+				pcall(function() ep:InvokeServer("SyncResize", batch) end)
+				syncingF3X = false
+			end)
 		end
 	end)
 end
@@ -685,9 +779,5 @@ end)
 
 btnResetAll.MouseButton1Click:Connect(function()
 	local ep = findForkF3XEndpoint()
-	if active then
-		startSession(ep)
-	else
-		stopSession(ep)
-	end
+	if active then startSession(ep) else stopSession(ep) end
 end)
