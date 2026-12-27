@@ -1025,8 +1025,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 				if r <= 1 and g <= 1 and b <= 1 and string.find(raw, "%%.") then return Color3.new(r, g, b) end
 				return Color3.fromRGB(r, g, b)
 			elseif t == "UDim2" then
-				local xs, xo, ys, yo = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
-				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
+				local xs, xo, ys, yo = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
 			elseif t == "EnumItem" and enumRef then
 				local itemName = string.match(raw, "([^%%.]+)$") or raw
 				local okE, eItem = pcall(function() return enumRef[itemName] end)
