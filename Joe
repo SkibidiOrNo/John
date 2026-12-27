@@ -31,7 +31,7 @@ end
 local uiRoot = getUiParent()
 for _, container in ipairs({ uiRoot, playerGui }) do
 	if container then
-		local old = container:FindFirstChild("MiniDexRejoinGui")
+		local old = container:FindFirstChild("StudioStyleDexGui")
 		if old then old:Destroy() end
 	end
 end
@@ -87,7 +87,11 @@ local function parseTypedValue(rawStr, valType)
 		return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
 	elseif valType == "Color3" then
 		local r, g, b = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
-		return Color3.fromRGB(tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255)
+		r, g, b = tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255
+		if r <= 1 and g <= 1 and b <= 1 and string.find(rawStr, "%.") then
+			return Color3.new(r, g, b)
+		end
+		return Color3.fromRGB(r, g, b)
 	elseif valType == "UDim2" then
 		local xs, xo, ys, yo = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 		return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
@@ -95,29 +99,30 @@ local function parseTypedValue(rawStr, valType)
 	return rawStr
 end
 
-local function autoDetectAttributeValue(rawStr)
-	local lower = string.lower(rawStr)
-	if lower == "true" then return true, "boolean" end
-	if lower == "false" then return false, "boolean" end
-	local num = tonumber(rawStr)
-	if num ~= nil then return num, "number" end
-	return rawStr, "string"
+local function formatValueForDisplay(val)
+	local t = typeof(val)
+	if t == "Vector3" then
+		return string.format("%.2f, %.2f, %.2f", val.X, val.Y, val.Z)
+	elseif t == "Color3" then
+		return string.format("%d, %d, %d", math.floor(val.R * 255 + 0.5), math.floor(val.G * 255 + 0.5), math.floor(val.B * 255 + 0.5))
+	elseif t == "UDim2" then
+		return string.format("%.2f, %d, %.2f, %d", val.X.Scale, val.X.Offset, val.Y.Scale, val.Y.Offset)
+	end
+	return tostring(val)
 end
 
 local function applySinglePatch(edit)
 	local obj = resolvePath(edit.path)
 	if not obj then return false end
 	local val = parseTypedValue(edit.val, edit.valType)
-	local ok = pcall(function() obj[edit.prop] = val end)
-	return ok
+	return pcall(function() obj[edit.prop] = val end)
 end
 
 local function applySingleAttr(attr)
 	local obj = resolvePath(attr.path)
 	if not obj then return false end
 	local val = parseTypedValue(attr.val, attr.valType)
-	local ok = pcall(function() obj:SetAttribute(attr.name, val) end)
-	return ok
+	return pcall(function() obj:SetAttribute(attr.name, val) end)
 end
 
 local function applySingleCreate(item)
@@ -167,239 +172,231 @@ if isfile and readfile then
 	end)
 end
 
+-- Classic Roblox Studio Dark Docked Window (Right Side)
 local gui = Instance.new("ScreenGui")
-gui.Name = "MiniDexRejoinGui"
+gui.Name = "StudioStyleDexGui"
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = uiRoot
 
-local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 665, 0, 475)
-frame.Position = UDim2.new(0.5, -332, 0.5, -237)
-frame.BackgroundColor3 = Color3.fromRGB(20, 24, 32)
-frame.BackgroundTransparency = 0.04
-frame.Active = true
-frame.Draggable = true
-frame.Parent = gui
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
-local stroke = Instance.new("UIStroke", frame)
-stroke.Thickness = 2
-stroke.Color = Color3.fromRGB(55, 65, 85)
+local mainDock = Instance.new("Frame")
+mainDock.Size = UDim2.new(0, 340, 0, 560)
+mainDock.Position = UDim2.new(1, -355, 0.5, -280)
+mainDock.BackgroundColor3 = Color3.fromRGB(46, 46, 46)
+mainDock.BorderSizePixel = 1
+mainDock.BorderColor3 = Color3.fromRGB(28, 28, 28)
+mainDock.Active = true
+mainDock.Draggable = true
+mainDock.Parent = gui
 
-local title = Instance.new("TextLabel", frame)
-title.Size = UDim2.new(1, -180, 0, 30)
-title.Position = UDim2.new(0, 12, 0, 4)
-title.BackgroundTransparency = 1
-title.Text = "FULL GAME DEX EXPLORER + REJOIN PATCHER"
-title.TextColor3 = Color3.fromRGB(120, 225, 255)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 13
-title.TextXAlignment = Enum.TextXAlignment.Left
+local function makeStudioHeader(parent, titleText, yPos, hasClose)
+	local bar = Instance.new("Frame", parent)
+	bar.Size = UDim2.new(1, 0, 0, 24)
+	bar.Position = UDim2.new(0, 0, 0, yPos)
+	bar.BackgroundColor3 = Color3.fromRGB(58, 58, 58)
+	bar.BorderSizePixel = 1
+	bar.BorderColor3 = Color3.fromRGB(32, 32, 32)
 
-local btnRefresh = Instance.new("TextButton", frame)
-btnRefresh.Size = UDim2.new(0, 56, 0, 24)
-btnRefresh.Position = UDim2.new(1, -152, 0, 7)
-btnRefresh.BackgroundColor3 = Color3.fromRGB(55, 135, 205)
-btnRefresh.Text = "Refresh"
-btnRefresh.TextColor3 = Color3.new(1, 1, 1)
-btnRefresh.Font = Enum.Font.GothamBold
-btnRefresh.TextSize = 11
-Instance.new("UICorner", btnRefresh).CornerRadius = UDim.new(0, 6)
+	local lbl = Instance.new("TextLabel", bar)
+	lbl.Size = UDim2.new(1, -60, 1, 0)
+	lbl.Position = UDim2.new(0, 8, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = titleText
+	lbl.TextColor3 = Color3.fromRGB(235, 235, 235)
+	lbl.Font = Enum.Font.SourceSansBold
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
 
-local btnClearPatches = Instance.new("TextButton", frame)
-btnClearPatches.Size = UDim2.new(0, 56, 0, 24)
-btnClearPatches.Position = UDim2.new(1, -92, 0, 7)
-btnClearPatches.BackgroundColor3 = Color3.fromRGB(205, 115, 45)
-btnClearPatches.Text = "Wipe Q"
-btnClearPatches.TextColor3 = Color3.new(1, 1, 1)
-btnClearPatches.Font = Enum.Font.GothamBold
-btnClearPatches.TextSize = 11
-Instance.new("UICorner", btnClearPatches).CornerRadius = UDim.new(0, 6)
+	if hasClose then
+		local xBtn = Instance.new("TextButton", bar)
+		xBtn.Size = UDim2.new(0, 22, 0, 20)
+		xBtn.Position = UDim2.new(1, -24, 0, 2)
+		xBtn.BackgroundColor3 = Color3.fromRGB(58, 58, 58)
+		xBtn.BorderSizePixel = 0
+		xBtn.Text = "×"
+		xBtn.TextColor3 = Color3.fromRGB(220, 220, 220)
+		xBtn.Font = Enum.Font.SourceSansBold
+		xBtn.TextSize = 16
+		xBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
+	end
+	return bar
+end
 
-local btnClose = Instance.new("TextButton", frame)
-btnClose.Size = UDim2.new(0, 26, 0, 24)
-btnClose.Position = UDim2.new(1, -32, 0, 7)
-btnClose.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
-btnClose.Text = "X"
-btnClose.TextColor3 = Color3.new(1, 1, 1)
-btnClose.Font = Enum.Font.GothamBold
-btnClose.TextSize = 12
-Instance.new("UICorner", btnClose).CornerRadius = UDim.new(0, 6)
-btnClose.MouseButton1Click:Connect(function() gui:Destroy() end)
-local searchBox = Instance.new("TextBox", frame)
-searchBox.Size = UDim2.new(0, 255, 0, 28)
-searchBox.Position = UDim2.new(0, 10, 0, 38)
-searchBox.BackgroundColor3 = Color3.fromRGB(32, 38, 48)
-searchBox.Text = ""
-searchBox.PlaceholderText = "Search Players, SaveData, Settings, GUI..."
-searchBox.TextColor3 = Color3.new(1, 1, 1)
-searchBox.Font = Enum.Font.Code
-searchBox.TextSize = 11
-searchBox.ClearTextOnFocus = false
-Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 6)
+-- TOP HALF: EXPLORER PANEL
+makeStudioHeader(mainDock, "Explorer", 0, true)
 
-local treeScroll = Instance.new("ScrollingFrame", frame)
-treeScroll.Size = UDim2.new(0, 255, 1, -104)
-treeScroll.Position = UDim2.new(0, 10, 0, 72)
-treeScroll.BackgroundColor3 = Color3.fromRGB(27, 32, 42)
-treeScroll.ScrollBarThickness = 5
+local filterBox = Instance.new("TextBox", mainDock)
+filterBox.Size = UDim2.new(1, -8, 0, 22)
+filterBox.Position = UDim2.new(0, 4, 0, 26)
+filterBox.BackgroundColor3 = Color3.fromRGB(37, 37, 37)
+filterBox.BorderSizePixel = 1
+filterBox.BorderColor3 = Color3.fromRGB(28, 28, 28)
+filterBox.Text = ""
+filterBox.PlaceholderText = "Filter workspace (Players, SaveData, GUI...)"
+filterBox.PlaceholderColor3 = Color3.fromRGB(140, 140, 140)
+filterBox.TextColor3 = Color3.fromRGB(235, 235, 235)
+filterBox.Font = Enum.Font.SourceSans
+filterBox.TextSize = 13
+filterBox.TextXAlignment = Enum.TextXAlignment.Left
+filterBox.ClearTextOnFocus = false
+
+local treeScroll = Instance.new("ScrollingFrame", mainDock)
+treeScroll.Size = UDim2.new(1, 0, 0, 224)
+treeScroll.Position = UDim2.new(0, 0, 0, 50)
+treeScroll.BackgroundColor3 = Color3.fromRGB(46, 46, 46)
 treeScroll.BorderSizePixel = 0
-Instance.new("UICorner", treeScroll).CornerRadius = UDim.new(0, 8)
+treeScroll.ScrollBarThickness = 6
+treeScroll.ScrollBarImageColor3 = Color3.fromRGB(95, 95, 95)
+-- Explorer Context Toolbar (Clean Studio Mini Buttons)
+local toolStrip = Instance.new("Frame", mainDock)
+toolStrip.Size = UDim2.new(1, 0, 0, 24)
+toolStrip.Position = UDim2.new(0, 0, 0, 274)
+toolStrip.BackgroundColor3 = Color3.fromRGB(52, 52, 52)
+toolStrip.BorderSizePixel = 1
+toolStrip.BorderColor3 = Color3.fromRGB(32, 32, 32)
 
-local rightPanel = Instance.new("Frame", frame)
-rightPanel.Size = UDim2.new(1, -285, 1, -70)
-rightPanel.Position = UDim2.new(0, 275, 0, 38)
-rightPanel.BackgroundColor3 = Color3.fromRGB(27, 32, 42)
-rightPanel.BorderSizePixel = 0
-Instance.new("UICorner", rightPanel).CornerRadius = UDim.new(0, 8)
-
-local selectedHeader = Instance.new("TextLabel", rightPanel)
-selectedHeader.Size = UDim2.new(1, -16, 0, 22)
-selectedHeader.Position = UDim2.new(0, 8, 0, 5)
-selectedHeader.BackgroundTransparency = 1
-selectedHeader.Text = "Select an object on the left..."
-selectedHeader.TextColor3 = Color3.fromRGB(255, 220, 115)
-selectedHeader.Font = Enum.Font.GothamBold
-selectedHeader.TextSize = 12
-selectedHeader.TextXAlignment = Enum.TextXAlignment.Left
-selectedHeader.TextTruncate = Enum.TextTruncate.AtEnd
-
-local function makeBtn(txt, x, y, w, h, col)
-	local b = Instance.new("TextButton", rightPanel)
-	b.Size = UDim2.new(0, w, 0, h)
-	b.Position = UDim2.new(0, x, 0, y)
-	b.BackgroundColor3 = col
+local function makeMiniTool(txt, x, w)
+	local b = Instance.new("TextButton", toolStrip)
+	b.Size = UDim2.new(0, w, 0, 20)
+	b.Position = UDim2.new(0, x, 0, 2)
+	b.BackgroundColor3 = Color3.fromRGB(64, 64, 64)
+	b.BorderSizePixel = 1
+	b.BorderColor3 = Color3.fromRGB(35, 35, 35)
 	b.Text = txt
-	b.TextColor3 = Color3.new(1, 1, 1)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 11
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	b.TextColor3 = Color3.fromRGB(235, 235, 235)
+	b.Font = Enum.Font.SourceSans
+	b.TextSize = 12
 	return b
 end
 
--- Row 1: Path, Decompile, Clone, Paste Into, Delete
-local btnCopyPath  = makeBtn("Path", 8, 30, 54, 24, Color3.fromRGB(65, 125, 205))
-local btnViewSrc   = makeBtn("Decompile", 66, 30, 74, 24, Color3.fromRGB(130, 85, 195))
-local btnCloneObj  = makeBtn("Clone", 144, 30, 62, 24, Color3.fromRGB(55, 145, 175))
-local btnPasteInto = makeBtn("Paste Into", 210, 30, 82, 24, Color3.fromRGB(45, 155, 125))
-local btnDeleteObj = makeBtn("Delete", 296, 30, 74, 24, Color3.fromRGB(185, 55, 55))
+local btnInsertObj = makeMiniTool("+ Insert", 4, 54)
+local btnClone     = makeMiniTool("Clone", 62, 46)
+local btnPasteInto = makeMiniTool("Paste Into", 112, 62)
+local btnScript    = makeMiniTool("Script", 178, 46)
+local btnDelete    = makeMiniTool("Delete", 228, 48)
+local btnRefresh   = makeMiniTool("↻", 280, 24)
+local btnWipeQueue = makeMiniTool("Clear Q", 308, 28)
 
--- Row 2: Property Editor
-local propNameBox = Instance.new("TextBox", rightPanel)
-propNameBox.Size = UDim2.new(0, 120, 0, 24)
-propNameBox.Position = UDim2.new(0, 8, 0, 58)
-propNameBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
-propNameBox.Text = ""
-propNameBox.PlaceholderText = "Property (Value/Text)"
-propNameBox.TextColor3 = Color3.new(1, 1, 1)
-propNameBox.Font = Enum.Font.Code
-propNameBox.TextSize = 11
-Instance.new("UICorner", propNameBox).CornerRadius = UDim.new(0, 6)
+-- Insert Class Picker Popup (Hidden until "+ Insert" clicked)
+local insertMenu = Instance.new("Frame", mainDock)
+insertMenu.Size = UDim2.new(0, 170, 0, 152)
+insertMenu.Position = UDim2.new(0, 6, 0, 120)
+insertMenu.BackgroundColor3 = Color3.fromRGB(54, 54, 54)
+insertMenu.BorderSizePixel = 1
+insertMenu.BorderColor3 = Color3.fromRGB(25, 25, 25)
+insertMenu.Visible = false
+insertMenu.ZIndex = 10
 
-local propValBox = Instance.new("TextBox", rightPanel)
-propValBox.Size = UDim2.new(0, 158, 0, 24)
-propValBox.Position = UDim2.new(0, 132, 0, 58)
-propValBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
-propValBox.Text = ""
-propValBox.PlaceholderText = "New Property Value..."
-propValBox.TextColor3 = Color3.new(1, 1, 1)
-propValBox.Font = Enum.Font.Code
-propValBox.TextSize = 11
-Instance.new("UICorner", propValBox).CornerRadius = UDim.new(0, 6)
+local insertClasses = { "Folder", "StringValue", "NumberValue", "IntValue", "BoolValue", "Part" }
+for idx, clsName in ipairs(insertClasses) do
+	local itemBtn = Instance.new("TextButton", insertMenu)
+	itemBtn.Size = UDim2.new(1, -4, 0, 23)
+	itemBtn.Position = UDim2.new(0, 2, 0, (idx - 1) * 24 + 3)
+	itemBtn.BackgroundColor3 = Color3.fromRGB(54, 54, 54)
+	itemBtn.BorderSizePixel = 0
+	itemBtn.Text = "  + " .. clsName
+	itemBtn.TextColor3 = Color3.fromRGB(235, 235, 235)
+	itemBtn.Font = Enum.Font.SourceSans
+	itemBtn.TextSize = 13
+	itemBtn.TextXAlignment = Enum.TextXAlignment.Left
+	itemBtn.ZIndex = 11
+	itemBtn.MouseEnter:Connect(function() itemBtn.BackgroundColor3 = Color3.fromRGB(11, 90, 175) end)
+	itemBtn.MouseLeave:Connect(function() itemBtn.BackgroundColor3 = Color3.fromRGB(54, 54, 54) end)
+	itemBtn.MouseButton1Click:Connect(function()
+		insertMenu.Visible = false
+		if _G.__StudioDexInsert then _G.__StudioDexInsert(clsName) end
+	end)
+end
 
-local btnQueueEdit = makeBtn("Queue Prop", 294, 58, 76, 24, Color3.fromRGB(45, 155, 95))
-
--- Row 3: Attribute Editor (SetAttribute)
-local attrNameBox = Instance.new("TextBox", rightPanel)
-attrNameBox.Size = UDim2.new(0, 120, 0, 24)
-attrNameBox.Position = UDim2.new(0, 8, 0, 86)
-attrNameBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
-attrNameBox.Text = ""
-attrNameBox.PlaceholderText = "Attribute Name..."
-attrNameBox.TextColor3 = Color3.new(1, 1, 1)
-attrNameBox.Font = Enum.Font.Code
-attrNameBox.TextSize = 11
-Instance.new("UICorner", attrNameBox).CornerRadius = UDim.new(0, 6)
-
-local attrValBox = Instance.new("TextBox", rightPanel)
-attrValBox.Size = UDim2.new(0, 158, 0, 24)
-attrValBox.Position = UDim2.new(0, 132, 0, 86)
-attrValBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
-attrValBox.Text = ""
-attrValBox.PlaceholderText = "Attribute Value..."
-attrValBox.TextColor3 = Color3.new(1, 1, 1)
-attrValBox.Font = Enum.Font.Code
-attrValBox.TextSize = 11
-Instance.new("UICorner", attrValBox).CornerRadius = UDim.new(0, 6)
-
-local btnQueueAttr = makeBtn("Queue Attr", 294, 86, 76, 24, Color3.fromRGB(155, 95, 205))
-
--- Row 4: Add New Object Inside Selected Parent
-local addClassIdx = 1
-local addClasses = { "Folder", "StringValue", "NumberValue", "IntValue", "BoolValue", "Part" }
-local btnCycleClass = makeBtn("Add: Folder", 8, 114, 120, 24, Color3.fromRGB(70, 80, 100))
-btnCycleClass.MouseButton1Click:Connect(function()
-	addClassIdx = (addClassIdx % #addClasses) + 1
-	btnCycleClass.Text = "Add: " .. addClasses[addClassIdx]
+btnInsertObj.MouseButton1Click:Connect(function()
+	insertMenu.Visible = not insertMenu.Visible
 end)
 
-local addNameBox = Instance.new("TextBox", rightPanel)
-addNameBox.Size = UDim2.new(0, 158, 0, 24)
-addNameBox.Position = UDim2.new(0, 132, 0, 114)
-addNameBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
-addNameBox.Text = "CustomItem"
-addNameBox.PlaceholderText = "New Object Name..."
-addNameBox.TextColor3 = Color3.new(1, 1, 1)
-addNameBox.Font = Enum.Font.Code
-addNameBox.TextSize = 11
-Instance.new("UICorner", addNameBox).CornerRadius = UDim.new(0, 6)
+-- BOTTOM HALF: STUDIO PROPERTIES PANEL
+local propHeader = makeStudioHeader(mainDock, "Properties", 298, false)
 
-local btnQueueAdd = makeBtn("Queue Add", 294, 114, 76, 24, Color3.fromRGB(55, 145, 215))
+local propScroll = Instance.new("ScrollingFrame", mainDock)
+propScroll.Size = UDim2.new(1, 0, 0, 204)
+propScroll.Position = UDim2.new(0, 0, 0, 322)
+propScroll.BackgroundColor3 = Color3.fromRGB(46, 46, 46)
+propScroll.BorderSizePixel = 0
+propScroll.ScrollBarThickness = 6
+propScroll.ScrollBarImageColor3 = Color3.fromRGB(95, 95, 95)
 
--- Output / Script Viewer Box
-local outputScroll = Instance.new("ScrollingFrame", rightPanel)
-outputScroll.Size = UDim2.new(1, -16, 1, -150)
-outputScroll.Position = UDim2.new(0, 8, 0, 144)
-outputScroll.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
-outputScroll.ScrollBarThickness = 6
-outputScroll.BorderSizePixel = 0
-Instance.new("UICorner", outputScroll).CornerRadius = UDim.new(0, 6)
+-- Footer Bar: Status + "Apply & Rejoin" Button
+local footer = Instance.new("Frame", mainDock)
+footer.Size = UDim2.new(1, 0, 0, 34)
+footer.Position = UDim2.new(0, 0, 1, -34)
+footer.BackgroundColor3 = Color3.fromRGB(38, 38, 38)
+footer.BorderSizePixel = 1
+footer.BorderColor3 = Color3.fromRGB(28, 28, 28)
 
-local outputBox = Instance.new("TextBox", outputScroll)
-outputBox.Size = UDim2.new(1, -10, 1, 0)
-outputBox.Position = UDim2.new(0, 5, 0, 4)
-outputBox.BackgroundTransparency = 1
-outputBox.Text = "Select any object to edit Properties or Attributes, or use Clone -> Paste Into.\nClick 'MAKE CHANGES & REJOIN' below to apply before game loads."
-outputBox.TextColor3 = Color3.fromRGB(220, 232, 245)
-outputBox.Font = Enum.Font.Code
-outputBox.TextSize = 11
-outputBox.TextXAlignment = Enum.TextXAlignment.Left
-outputBox.TextYAlignment = Enum.TextYAlignment.Top
-outputBox.MultiLine = true
-outputBox.TextWrapped = true
-outputBox.ClearTextOnFocus = false
-outputBox.TextEditable = false
+local statusLbl = Instance.new("TextLabel", footer)
+statusLbl.Size = UDim2.new(1, -124, 1, 0)
+statusLbl.Position = UDim2.new(0, 8, 0, 0)
+statusLbl.BackgroundTransparency = 1
+statusLbl.Text = "Select an item to edit properties"
+statusLbl.TextColor3 = Color3.fromRGB(190, 190, 190)
+statusLbl.Font = Enum.Font.SourceSans
+statusLbl.TextSize = 12
+statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
 
-local statusBar = Instance.new("TextLabel", frame)
-statusBar.Size = UDim2.new(1, -215, 0, 24)
-statusBar.Position = UDim2.new(0, 10, 1, -28)
-statusBar.BackgroundTransparency = 1
-statusBar.Text = string.format("Queued: %d props, %d attrs, %d adds, %d clones", #pendingEdits, #pendingAttrs, #pendingCreates, #pendingClones)
-statusBar.TextColor3 = Color3.fromRGB(175, 225, 195)
-statusBar.Font = Enum.Font.Code
-statusBar.TextSize = 11
-statusBar.TextXAlignment = Enum.TextXAlignment.Left
-statusBar.TextTruncate = Enum.TextTruncate.AtEnd
+local btnRejoin = Instance.new("TextButton", footer)
+btnRejoin.Size = UDim2.new(0, 112, 0, 24)
+btnRejoin.Position = UDim2.new(1, -118, 0, 5)
+btnRejoin.BackgroundColor3 = Color3.fromRGB(11, 90, 175)
+btnRejoin.BorderSizePixel = 0
+btnRejoin.Text = "Apply & Rejoin"
+btnRejoin.TextColor3 = Color3.new(1, 1, 1)
+btnRejoin.Font = Enum.Font.SourceSansBold
+btnRejoin.TextSize = 13
+Instance.new("UICorner", btnRejoin).CornerRadius = UDim.new(0, 4)
 
-local btnMakeChangesRejoin = Instance.new("TextButton", frame)
-btnMakeChangesRejoin.Size = UDim2.new(0, 195, 0, 24)
-btnMakeChangesRejoin.Position = UDim2.new(1, -205, 1, -28)
-btnMakeChangesRejoin.BackgroundColor3 = Color3.fromRGB(45, 165, 105)
-btnMakeChangesRejoin.Text = "MAKE CHANGES & REJOIN"
-btnMakeChangesRejoin.TextColor3 = Color3.new(1, 1, 1)
-btnMakeChangesRejoin.Font = Enum.Font.GothamBold
-btnMakeChangesRejoin.TextSize = 11
-Instance.new("UICorner", btnMakeChangesRejoin).CornerRadius = UDim.new(0, 6)
+-- Floating Script Viewer Window (Opens when clicking "Script" on a LocalScript/ModuleScript)
+local scriptWin = Instance.new("Frame", gui)
+scriptWin.Size = UDim2.new(0, 460, 0, 340)
+scriptWin.Position = UDim2.new(0.5, -230, 0.5, -170)
+scriptWin.BackgroundColor3 = Color3.fromRGB(37, 37, 37)
+scriptWin.BorderSizePixel = 1
+scriptWin.BorderColor3 = Color3.fromRGB(25, 25, 25)
+scriptWin.Visible = false
+scriptWin.Active = true
+scriptWin.Draggable = true
+
+local scriptHeader = makeStudioHeader(scriptWin, "Script Viewer", 0, false)
+local btnCloseScript = Instance.new("TextButton", scriptHeader)
+btnCloseScript.Size = UDim2.new(0, 22, 0, 20)
+btnCloseScript.Position = UDim2.new(1, -24, 0, 2)
+btnCloseScript.BackgroundColor3 = Color3.fromRGB(58, 58, 58)
+btnCloseScript.BorderSizePixel = 0
+btnCloseScript.Text = "×"
+btnCloseScript.TextColor3 = Color3.new(1, 1, 1)
+btnCloseScript.Font = Enum.Font.SourceSansBold
+btnCloseScript.TextSize = 16
+btnCloseScript.MouseButton1Click:Connect(function() scriptWin.Visible = false end)
+
+local scriptScroll = Instance.new("ScrollingFrame", scriptWin)
+scriptScroll.Size = UDim2.new(1, -8, 1, -30)
+scriptScroll.Position = UDim2.new(0, 4, 0, 26)
+scriptScroll.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+scriptScroll.BorderSizePixel = 0
+scriptScroll.ScrollBarThickness = 6
+
+local scriptTextBox = Instance.new("TextBox", scriptScroll)
+scriptTextBox.Size = UDim2.new(1, -8, 1, 0)
+scriptTextBox.Position = UDim2.new(0, 4, 0, 2)
+scriptTextBox.BackgroundTransparency = 1
+scriptTextBox.Text = ""
+scriptTextBox.TextColor3 = Color3.fromRGB(220, 220, 220)
+scriptTextBox.Font = Enum.Font.Code
+scriptTextBox.TextSize = 12
+scriptTextBox.TextXAlignment = Enum.TextXAlignment.Left
+scriptTextBox.TextYAlignment = Enum.TextYAlignment.Top
+scriptTextBox.MultiLine = true
+scriptTextBox.TextWrapped = true
+scriptTextBox.TextEditable = false
+scriptTextBox.ClearTextOnFocus = false
 local expandedNodes = {
 	[Players] = true,
 	[player] = true,
@@ -410,172 +407,220 @@ local expandedNodes = {
 local selectedInstance = nil
 local decompFn = decompile or (syn and syn.decompile)
 
+local function updateStatus()
+	local totalQ = #pendingEdits + #pendingAttrs + #pendingCreates + #pendingClones
+	if totalQ > 0 then
+		statusLbl.Text = string.format("%d change(s) ready to apply on rejoin", totalQ)
+		btnRejoin.BackgroundColor3 = Color3.fromRGB(38, 145, 78)
+	else
+		statusLbl.Text = selectedInstance and (selectedInstance.Name .. " (" .. selectedInstance.ClassName .. ")") or "Select an item to edit properties"
+		btnRejoin.BackgroundColor3 = Color3.fromRGB(11, 90, 175)
+	end
+end
+
 local function getAllGameServices()
 	local ordered = {
-		Players,
-		workspace,
-		ReplicatedStorage,
-		ReplicatedFirst,
-		StarterGui,
-		StarterPack,
-		StarterPlayer,
-		Lighting,
-		Teams,
-		SoundService,
+		Players, workspace, ReplicatedStorage, ReplicatedFirst,
+		StarterGui, StarterPack, StarterPlayer, Lighting, Teams, SoundService,
 	}
-	local seen = {}
-	local result = {}
+	local seen, result = {}, {}
 	for _, srv in ipairs(ordered) do
-		if srv then
-			seen[srv] = true
-			result[#result + 1] = srv
-		end
+		if srv then seen[srv] = true; result[#result + 1] = srv end
 	end
 	local okKids, allKids = pcall(function() return game:GetChildren() end)
 	if okKids and allKids then
 		for _, child in ipairs(allKids) do
-			if not seen[child] then
-				local okName = pcall(function() return child.Name end)
-				if okName then
-					seen[child] = true
-					result[#result + 1] = child
-				end
+			if not seen[child] and pcall(function() return child.Name end) then
+				seen[child] = true
+				result[#result + 1] = child
 			end
 		end
 	end
 	return result
 end
 
-local function setOutputText(str)
-	outputBox.Text = str
-	task.defer(function()
-		local bounds = outputBox.TextBounds
-		local h = math.max(outputScroll.AbsoluteSize.Y, bounds.Y + 24)
-		outputBox.Size = UDim2.new(1, -10, 0, h)
-		outputScroll.CanvasSize = UDim2.new(0, 0, 0, h + 10)
-		outputScroll.CanvasPosition = Vector2.zero
-	end)
+-- Studio Class Tag Badge (Color-coded like Studio Explorer icons)
+local function getIconTag(inst)
+	if inst:IsA("Player") then return "[P]", Color3.fromRGB(255, 220, 95)
+	elseif inst:IsA("Folder") then return "[F]", Color3.fromRGB(240, 200, 95)
+	elseif inst:IsA("Model") then return "[M]", Color3.fromRGB(130, 195, 255)
+	elseif inst:IsA("LocalScript") then return "[LS]", Color3.fromRGB(95, 185, 255)
+	elseif inst:IsA("ModuleScript") then return "[MS]", Color3.fromRGB(185, 140, 255)
+	elseif inst:IsA("Script") then return "[S]", Color3.fromRGB(255, 130, 105)
+	elseif inst:IsA("ValueBase") then return "[V]", Color3.fromRGB(110, 230, 165)
+	elseif inst:IsA("LayerCollector") or inst:IsA("GuiObject") then return "[UI]", Color3.fromRGB(255, 175, 110)
+	elseif inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") then return "[RE]", Color3.fromRGB(255, 210, 80)
+	elseif inst:IsA("BasePart") then return "[■]", Color3.fromRGB(180, 195, 215)
+	end
+	return "[•]", Color3.fromRGB(185, 185, 185)
 end
 
-local function updateQueueLabel()
-	statusBar.Text = string.format(
-		"Queued: %d props, %d attrs, %d adds, %d clones",
-		#pendingEdits, #pendingAttrs, #pendingCreates, #pendingClones
-	)
-end
+-- Build Authentic 2-Column Studio Properties Grid (Inline Editable!)
+local function renderPropertiesGrid(inst)
+	for _, ch in ipairs(propScroll:GetChildren()) do
+		ch:Destroy()
+	end
 
-local function inspectInstance(inst)
-	selectedInstance = inst
 	if not inst or (not inst.Parent and inst ~= game) then
-		selectedHeader.Text = "Object no longer exists."
+		propHeader:FindFirstChildOfClass("TextLabel").Text = "Properties"
 		return
 	end
 
-	selectedHeader.Text = string.format("%s [%s]", inst.Name, inst.ClassName)
+	propHeader:FindFirstChildOfClass("TextLabel").Text = string.format("Properties - %s \"%s\"", inst.ClassName, inst.Name)
 
-	local lines = {
-		"Name:      " .. inst.Name,
-		"ClassName: " .. inst.ClassName,
-		"FullName:  " .. inst:GetFullName(),
-		"Children:  " .. tostring(#inst:GetChildren()),
-		"\n--- PROPERTIES ---",
-	}
+	local y = 0
+	local function addSectionBar(secName)
+		local sec = Instance.new("TextLabel", propScroll)
+		sec.Size = UDim2.new(1, 0, 0, 20)
+		sec.Position = UDim2.new(0, 0, 0, y)
+		sec.BackgroundColor3 = Color3.fromRGB(58, 58, 58)
+		sec.BorderSizePixel = 1
+		sec.BorderColor3 = Color3.fromRGB(36, 36, 36)
+		sec.Text = "  ▾ " .. secName
+		sec.TextColor3 = Color3.fromRGB(235, 235, 235)
+		sec.Font = Enum.Font.SourceSansBold
+		sec.TextSize = 12
+		sec.TextXAlignment = Enum.TextXAlignment.Left
+		y += 20
+	end
 
-	local propsToCheck = {
-		"Value", "Text", "Disabled", "Enabled", "Visible",
-		"Position", "Size", "CFrame", "Color", "BackgroundColor3", "TextColor3",
-		"Material", "Transparency", "BackgroundTransparency", "Anchored", "CanCollide",
-		"MeshId", "TextureId", "TextureID", "Texture", "Image",
+	local function addGridRow(labelName, displayVal, readOnly, onCommit)
+		local row = Instance.new("Frame", propScroll)
+		row.Size = UDim2.new(1, 0, 0, 21)
+		row.Position = UDim2.new(0, 0, 0, y)
+		row.BackgroundColor3 = Color3.fromRGB(46, 46, 46)
+		row.BorderSizePixel = 0
+
+		local leftCell = Instance.new("TextLabel", row)
+		leftCell.Size = UDim2.new(0.44, 0, 1, 0)
+		leftCell.BackgroundColor3 = Color3.fromRGB(46, 46, 46)
+		leftCell.BorderSizePixel = 1
+		leftCell.BorderColor3 = Color3.fromRGB(36, 36, 36)
+		leftCell.Text = "  " .. labelName
+		leftCell.TextColor3 = readOnly and Color3.fromRGB(150, 150, 150) or Color3.fromRGB(225, 225, 225)
+		leftCell.Font = Enum.Font.SourceSans
+		leftCell.TextSize = 12
+		leftCell.TextXAlignment = Enum.TextXAlignment.Left
+		leftCell.TextTruncate = Enum.TextTruncate.AtEnd
+
+		local rightCell = Instance.new("TextBox", row)
+		rightCell.Size = UDim2.new(0.56, 0, 1, 0)
+		rightCell.Position = UDim2.new(0.44, 0, 0, 0)
+		rightCell.BackgroundColor3 = readOnly and Color3.fromRGB(42, 42, 42) or Color3.fromRGB(38, 38, 38)
+		rightCell.BorderSizePixel = 1
+		rightCell.BorderColor3 = Color3.fromRGB(36, 36, 36)
+		rightCell.Text = " " .. displayVal
+		rightCell.TextColor3 = readOnly and Color3.fromRGB(150, 150, 150) or Color3.fromRGB(240, 240, 240)
+		rightCell.Font = Enum.Font.SourceSans
+		rightCell.TextSize = 12
+		rightCell.TextXAlignment = Enum.TextXAlignment.Left
+		rightCell.TextEditable = not readOnly
+		rightCell.ClearTextOnFocus = false
+
+		if not readOnly and onCommit then
+			rightCell.Focused:Connect(function()
+				rightCell.BackgroundColor3 = Color3.fromRGB(28, 52, 82)
+			end)
+			rightCell.FocusLost:Connect(function()
+				rightCell.BackgroundColor3 = Color3.fromRGB(38, 38, 38)
+				local trimmed = string.gsub(rightCell.Text, "^%s*(.-)%s*$", "%1")
+				onCommit(trimmed)
+			end)
+		end
+
+		y += 21
+	end
+
+	-- Section 1: Data
+	addSectionBar("Data")
+	addGridRow("ClassName", inst.ClassName, true)
+	addGridRow("Parent", inst.Parent and inst.Parent.Name or "nil", true)
+
+	local candidateProps = {
+		"Name", "Value", "Text", "Visible", "Enabled", "Disabled",
+		"Position", "Size", "Color", "BackgroundColor3", "TextColor3",
+		"Transparency", "BackgroundTransparency", "Anchored", "CanCollide",
 		"WalkSpeed", "JumpPower", "Health", "MaxHealth", "ClockTime", "Brightness",
+		"Image", "Texture", "MeshId", "TextureID",
 	}
 
-	local firstEditableProp, firstEditableVal
-	for _, prop in ipairs(propsToCheck) do
+	for _, prop in ipairs(candidateProps) do
 		local ok, val = pcall(function() return inst[prop] end)
 		if ok and val ~= nil then
-			table.insert(lines, string.format("%-22s %s", prop .. ":", tostring(val)))
-			if not firstEditableProp and prop ~= "CFrame" then
-				firstEditableProp = prop
-				firstEditableVal = tostring(val)
-			end
+			local vType = typeof(val)
+			addGridRow(prop, formatValueForDisplay(val), false, function(newRaw)
+				local rec = {
+					path = makePortablePath(inst),
+					prop = prop,
+					valType = vType,
+					val = newRaw,
+				}
+				if applySinglePatch(rec) then
+					table.insert(pendingEdits, rec)
+					updateStatus()
+					if prop == "Name" and _G.__StudioDexRebuild then
+						_G.__StudioDexRebuild()
+					end
+				end
+			end)
 		end
 	end
 
-	if firstEditableProp then
-		propNameBox.Text = firstEditableProp
-		propValBox.Text = firstEditableVal
-	end
-
+	-- Section 2: Attributes (Inline Editable + Add New Attribute Row)
+	addSectionBar("Attributes")
 	local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
-	if okAttr and attrs and next(attrs) ~= nil then
-		table.insert(lines, "\n--- ATTRIBUTES ---")
-		local firstAttrName, firstAttrVal
+	if okAttr and attrs then
 		for k, v in pairs(attrs) do
-			table.insert(lines, string.format("%-22s %s (%s)", tostring(k) .. ":", tostring(v), typeof(v)))
-			if not firstAttrName then
-				firstAttrName = tostring(k)
-				firstAttrVal = tostring(v)
+			local aName = tostring(k)
+			local aType = typeof(v)
+			addGridRow(aName, formatValueForDisplay(v), false, function(newRaw)
+				local rec = {
+					path = makePortablePath(inst),
+					name = aName,
+					valType = aType,
+					val = newRaw,
+				}
+				if applySingleAttr(rec) then
+					table.insert(pendingAttrs, rec)
+					updateStatus()
+				end
+			end)
+		end
+	end
+
+	-- "+ Add Attribute" inline row at bottom of Attributes section
+	addGridRow("+ Add (Name=Val)", "", false, function(rawPair)
+		local k, v = string.match(rawPair, "^([^=]+)=(.+)$")
+		if k and v then
+			k = string.gsub(k, "^%s*(.-)%s*$", "%1")
+			v = string.gsub(v, "^%s*(.-)%s*$", "%1")
+			local aType = (string.lower(v) == "true" or string.lower(v) == "false") and "boolean"
+				or (tonumber(v) ~= nil and "number" or "string")
+			local rec = { path = makePortablePath(inst), name = k, valType = aType, val = v }
+			if applySingleAttr(rec) then
+				table.insert(pendingAttrs, rec)
+				updateStatus()
+				renderPropertiesGrid(inst)
 			end
-		end
-		if firstAttrName then
-			attrNameBox.Text = firstAttrName
-			attrValBox.Text = firstAttrVal
-		end
-	end
-
-	setOutputText(table.concat(lines, "\n"))
-end
-
-local function decompileSelected()
-	local inst = selectedInstance
-	if not inst then
-		setOutputText("Select a LocalScript or ModuleScript first.")
-		return
-	end
-	if not (inst:IsA("LocalScript") or inst:IsA("ModuleScript")) then
-		setOutputText("-- Cannot decompile " .. inst.ClassName .. " (only LocalScript / ModuleScript replicates to client).")
-		return
-	end
-	if not decompFn then
-		setOutputText("-- Your executor does not support decompile().")
-		return
-	end
-	setOutputText("-- Decompiling " .. inst:GetFullName() .. "...")
-	task.spawn(function()
-		local ok, src = pcall(decompFn, inst)
-		if ok and type(src) == "string" and src ~= "" then
-			setOutputText("-- Script: " .. inst:GetFullName() .. "\n\n" .. src)
-		else
-			setOutputText("-- Decompile returned empty or failed:\n-- " .. tostring(src))
 		end
 	end)
+
+	propScroll.CanvasSize = UDim2.new(0, 0, 0, y + 8)
 end
 
-local function getClassBadgeColor(inst)
-	if inst:IsA("Player") then return Color3.fromRGB(255, 235, 110)
-	elseif inst:IsA("LocalScript") then return Color3.fromRGB(95, 185, 255)
-	elseif inst:IsA("ModuleScript") then return Color3.fromRGB(185, 130, 255)
-	elseif inst:IsA("Script") then return Color3.fromRGB(255, 135, 105)
-	elseif inst:IsA("ValueBase") then return Color3.fromRGB(120, 245, 185)
-	elseif inst:IsA("LayerCollector") or inst:IsA("GuiObject") then return Color3.fromRGB(255, 185, 120)
-	elseif inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") then return Color3.fromRGB(255, 215, 85)
-	elseif inst:IsA("Folder") or inst:IsA("Model") then return Color3.fromRGB(145, 220, 145)
-	end
-	return Color3.fromRGB(205, 215, 230)
-end
-
-local function rebuildTree()
+-- Build Authentic Studio Explorer Tree
+local function rebuildExplorerTree()
 	for _, ch in ipairs(treeScroll:GetChildren()) do
 		if ch:IsA("TextButton") then ch:Destroy() end
 	end
 
-	local query = string.lower(string.gsub(searchBox.Text, "^%s*(.-)%s*$", "%1"))
-	local y = 4
+	local query = string.lower(string.gsub(filterBox.Text, "^%s*(.-)%s*$", "%1"))
+	local y = 0
 	local rowCount = 0
-	local MAX_ROWS = 600
+	local MAX_ROWS = 650
 	local roots = getAllGameServices()
 
-	local function addRow(inst, depth)
+	local function addTreeRow(inst, depth)
 		if not inst or inst == gui or inst:IsDescendantOf(gui) then return end
 		if rowCount >= MAX_ROWS then return end
 
@@ -585,35 +630,69 @@ local function rebuildTree()
 		rowCount += 1
 		local hasKids = (#children > 0)
 		local isOpen = expandedNodes[inst] == true
+		local isSelected = (selectedInstance == inst)
 
 		local row = Instance.new("TextButton", treeScroll)
-		row.Size = UDim2.new(1, -10, 0, 24)
-		row.Position = UDim2.new(0, 5, 0, y)
-		row.BackgroundColor3 = (selectedInstance == inst) and Color3.fromRGB(52, 74, 108) or Color3.fromRGB(34, 40, 52)
+		row.Size = UDim2.new(1, 0, 0, 20)
+		row.Position = UDim2.new(0, 0, 0, y)
+		row.BackgroundColor3 = isSelected and Color3.fromRGB(11, 90, 175) or Color3.fromRGB(46, 46, 46)
 		row.BorderSizePixel = 0
-		row.TextXAlignment = Enum.TextXAlignment.Left
-		row.Font = Enum.Font.Code
-		row.TextSize = 11
-		row.TextColor3 = getClassBadgeColor(inst)
-		row.TextTruncate = Enum.TextTruncate.AtEnd
-		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+		row.AutoButtonColor = false
+		row.Text = ""
 
-		local indent = string.rep("  ", depth)
-		local arrow = (query == "" and hasKids) and (isOpen and "[-] " or "[+] ") or "    "
-		row.Text = string.format("%s%s%s (%s)", indent, arrow, inst.Name, inst.ClassName)
+		local indentPx = 6 + (depth * 14)
+
+		-- Studio Expand Arrow (▶ / ▼)
+		if query == "" and hasKids then
+			local arrowLbl = Instance.new("TextLabel", row)
+			arrowLbl.Size = UDim2.new(0, 14, 1, 0)
+			arrowLbl.Position = UDim2.new(0, indentPx, 0, 0)
+			arrowLbl.BackgroundTransparency = 1
+			arrowLbl.Text = isOpen and "▾" or "▸"
+			arrowLbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+			arrowLbl.Font = Enum.Font.SourceSansBold
+			arrowLbl.TextSize = 12
+		end
+
+		-- Studio Class Icon Tag
+		local iconTag, iconCol = getIconTag(inst)
+		local iconLbl = Instance.new("TextLabel", row)
+		iconLbl.Size = UDim2.new(0, 24, 1, 0)
+		iconLbl.Position = UDim2.new(0, indentPx + 14, 0, 0)
+		iconLbl.BackgroundTransparency = 1
+		iconLbl.Text = iconTag
+		iconLbl.TextColor3 = isSelected and Color3.new(1, 1, 1) or iconCol
+		iconLbl.Font = Enum.Font.SourceSansBold
+		iconLbl.TextSize = 11
+		iconLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+		-- Instance Name
+		local nameLbl = Instance.new("TextLabel", row)
+		nameLbl.Size = UDim2.new(1, -(indentPx + 42), 1, 0)
+		nameLbl.Position = UDim2.new(0, indentPx + 38, 0, 0)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Text = inst.Name
+		nameLbl.TextColor3 = isSelected and Color3.new(1, 1, 1) or Color3.fromRGB(232, 232, 232)
+		nameLbl.Font = Enum.Font.SourceSans
+		nameLbl.TextSize = 13
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
 
 		row.MouseButton1Click:Connect(function()
+			insertMenu.Visible = false
 			if query == "" and hasKids then
 				expandedNodes[inst] = not expandedNodes[inst]
 			end
-			inspectInstance(inst)
-			rebuildTree()
+			selectedInstance = inst
+			renderPropertiesGrid(inst)
+			updateStatus()
+			rebuildExplorerTree()
 		end)
 
-		y += 26
+		y += 20
 		if query == "" and isOpen and hasKids then
 			for _, child in ipairs(children) do
-				addRow(child, depth + 1)
+				addTreeRow(child, depth + 1)
 				if rowCount >= MAX_ROWS then break end
 			end
 		end
@@ -628,7 +707,7 @@ local function rebuildTree()
 						local okInfo, dName, dClass = pcall(function() return desc.Name, desc.ClassName end)
 						if okInfo and (string.find(string.lower(dName), query, 1, true)
 							or string.find(string.lower(dClass), query, 1, true)) then
-							addRow(desc, 0)
+							addTreeRow(desc, 0)
 							if rowCount >= MAX_ROWS then break end
 						end
 					end
@@ -638,133 +717,106 @@ local function rebuildTree()
 		end
 	else
 		for _, srv in ipairs(roots) do
-			addRow(srv, 0)
+			addTreeRow(srv, 0)
 		end
 	end
 
-	treeScroll.CanvasSize = UDim2.new(0, 0, 0, y + 8)
+	treeScroll.CanvasSize = UDim2.new(0, 0, 0, y + 6)
 end
 
--- Clone & Paste Into handlers
-btnCloneObj.MouseButton1Click:Connect(function()
+_G.__StudioDexRebuild = rebuildExplorerTree
+_G.__StudioDexInsert = function(clsName)
 	if not selectedInstance or selectedInstance == game then
-		statusBar.Text = "Select an object or folder to Clone first!"
+		statusLbl.Text = "Select a parent Folder/Player first"
+		return
+	end
+	local objName = clsName .. "_" .. tostring(#selectedInstance:GetChildren() + 1)
+	local rec = {
+		parentPath = makePortablePath(selectedInstance),
+		className = clsName,
+		name = objName,
+	}
+	if applySingleCreate(rec) then
+		table.insert(pendingCreates, rec)
+		expandedNodes[selectedInstance] = true
+		rebuildExplorerTree()
+		updateStatus()
+	end
+end
+
+btnClone.MouseButton1Click:Connect(function()
+	if not selectedInstance or selectedInstance == game then
+		statusLbl.Text = "Select an item to Clone first"
 		return
 	end
 	clipboardSourceInst = selectedInstance
-	statusBar.Text = string.format("Copied '%s' (%s) — select destination & click 'Paste Into'", selectedInstance.Name, selectedInstance.ClassName)
+	statusLbl.Text = "Copied: " .. selectedInstance.Name
 end)
 
 btnPasteInto.MouseButton1Click:Connect(function()
 	if not clipboardSourceInst or not clipboardSourceInst.Parent then
-		statusBar.Text = "Click 'Clone' on a source object first!"
+		statusLbl.Text = "Click Clone on an item first"
 		return
 	end
 	if not selectedInstance or selectedInstance == game then
-		statusBar.Text = "Select a destination Folder, Player, or Service first!"
+		statusLbl.Text = "Select a destination Folder/Player"
 		return
 	end
 	if selectedInstance == clipboardSourceInst or selectedInstance:IsDescendantOf(clipboardSourceInst) then
-		statusBar.Text = "Cannot paste an object inside itself!"
+		statusLbl.Text = "Cannot paste inside itself"
 		return
 	end
-
-	local cloneRecord = {
+	local rec = {
 		sourcePath = makePortablePath(clipboardSourceInst),
 		destParentPath = makePortablePath(selectedInstance),
 		newName = clipboardSourceInst.Name,
 	}
-	if applySingleClone(cloneRecord) then
-		table.insert(pendingClones, cloneRecord)
+	if applySingleClone(rec) then
+		table.insert(pendingClones, rec)
 		expandedNodes[selectedInstance] = true
-		rebuildTree()
-		updateQueueLabel()
-	else
-		statusBar.Text = "Clone failed (object may not be Archivable)."
+		rebuildExplorerTree()
+		updateStatus()
 	end
 end)
 
--- Queue Property Edit
-btnQueueEdit.MouseButton1Click:Connect(function()
-	if not selectedInstance or selectedInstance == game then
-		statusBar.Text = "Select an object in the tree first!"
+btnScript.MouseButton1Click:Connect(function()
+	local inst = selectedInstance
+	if not inst or not (inst:IsA("LocalScript") or inst:IsA("ModuleScript")) then
+		statusLbl.Text = "Select a LocalScript or ModuleScript"
 		return
 	end
-	local prop = string.gsub(propNameBox.Text, "^%s*(.-)%s*$", "%1")
-	local rawVal = propValBox.Text
-	if prop == "" then
-		statusBar.Text = "Enter a property name (e.g. Value, Text, Visible)!"
-		return
-	end
-
-	local ok, currentVal = pcall(function() return selectedInstance[prop] end)
-	if not ok then
-		statusBar.Text = "Invalid property '" .. prop .. "' for " .. selectedInstance.ClassName
-		return
-	end
-
-	local editRecord = {
-		path = makePortablePath(selectedInstance),
-		prop = prop,
-		valType = typeof(currentVal),
-		val = rawVal,
-	}
-	table.insert(pendingEdits, editRecord)
-	applySinglePatch(editRecord)
-	inspectInstance(selectedInstance)
-	updateQueueLabel()
+	scriptHeader:FindFirstChildOfClass("TextLabel").Text = "Script - " .. inst.Name
+	scriptTextBox.Text = "-- Decompiling " .. inst:GetFullName() .. "..."
+	scriptWin.Visible = true
+	task.spawn(function()
+		if not decompFn then
+			scriptTextBox.Text = "-- Executor does not support decompile()."
+			return
+		end
+		local ok, src = pcall(decompFn, inst)
+		scriptTextBox.Text = (ok and type(src) == "string" and src ~= "") and src or ("-- Failed: " .. tostring(src))
+		task.defer(function()
+			local h = math.max(scriptScroll.AbsoluteSize.Y, scriptTextBox.TextBounds.Y + 20)
+			scriptTextBox.Size = UDim2.new(1, -8, 0, h)
+			scriptScroll.CanvasSize = UDim2.new(0, 0, 0, h + 10)
+		end)
+	end)
 end)
 
--- Queue Attribute Edit / Addition
-btnQueueAttr.MouseButton1Click:Connect(function()
-	if not selectedInstance or selectedInstance == game then
-		statusBar.Text = "Select an object in the tree first!"
-		return
+btnDelete.MouseButton1Click:Connect(function()
+	if selectedInstance and selectedInstance.Parent and selectedInstance ~= game then
+		pcall(function() selectedInstance:Destroy() end)
+		selectedInstance = nil
+		renderPropertiesGrid(nil)
+		rebuildExplorerTree()
+		updateStatus()
 	end
-	local attrName = string.gsub(attrNameBox.Text, "^%s*(.-)%s*$", "%1")
-	local rawVal = attrValBox.Text
-	if attrName == "" then
-		statusBar.Text = "Enter an attribute name first!"
-		return
-	end
-
-	local existing = selectedInstance:GetAttribute(attrName)
-	local valType = (existing ~= nil) and typeof(existing) or select(2, autoDetectAttributeValue(rawVal))
-
-	local attrRecord = {
-		path = makePortablePath(selectedInstance),
-		name = attrName,
-		valType = valType,
-		val = rawVal,
-	}
-	table.insert(pendingAttrs, attrRecord)
-	applySingleAttr(attrRecord)
-	inspectInstance(selectedInstance)
-	updateQueueLabel()
 end)
 
--- Queue New Instance Creation
-btnQueueAdd.MouseButton1Click:Connect(function()
-	if not selectedInstance or selectedInstance == game then
-		statusBar.Text = "Select a parent Folder/Player/Service first!"
-		return
-	end
-	local cls = addClasses[addClassIdx]
-	local objName = string.gsub(addNameBox.Text ~= "" and addNameBox.Text or "CustomItem", "^%s*(.-)%s*$", "%1")
+btnRefresh.MouseButton1Click:Connect(rebuildExplorerTree)
+filterBox:GetPropertyChangedSignal("Text"):Connect(rebuildExplorerTree)
 
-	local createRecord = {
-		parentPath = makePortablePath(selectedInstance),
-		className = cls,
-		name = objName,
-	}
-	table.insert(pendingCreates, createRecord)
-	applySingleCreate(createRecord)
-	expandedNodes[selectedInstance] = true
-	rebuildTree()
-	updateQueueLabel()
-end)
-
-btnClearPatches.MouseButton1Click:Connect(function()
+btnWipeQueue.MouseButton1Click:Connect(function()
 	table.clear(pendingEdits)
 	table.clear(pendingAttrs)
 	table.clear(pendingCreates)
@@ -772,18 +824,17 @@ btnClearPatches.MouseButton1Click:Connect(function()
 	if delfile and isfile and isfile(PATCH_FILE) then
 		pcall(function() delfile(PATCH_FILE) end)
 	end
-	updateQueueLabel()
+	updateStatus()
 end)
 
-btnMakeChangesRejoin.MouseButton1Click:Connect(function()
+btnRejoin.MouseButton1Click:Connect(function()
 	if not writefile then
-		statusBar.Text = "Executor lacks writefile() for rejoin persistence!"
+		statusLbl.Text = "Executor lacks writefile()"
 		return
 	end
-
 	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	if not qot then
-		statusBar.Text = "Executor lacks queue_on_teleport()!"
+		statusLbl.Text = "Executor lacks queue_on_teleport()"
 		return
 	end
 
@@ -825,7 +876,9 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 				return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
 			elseif t == "Color3" then
 				local r, g, b = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
-				return Color3.fromRGB(tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255)
+				r, g, b = tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255
+				if r <= 1 and g <= 1 and b <= 1 and string.find(raw, "%%.") then return Color3.new(r, g, b) end
+				return Color3.fromRGB(r, g, b)
 			elseif t == "UDim2" then
 				local xs, xo, ys, yo = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
 				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
@@ -851,7 +904,7 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 					local src = resolve(cl.sourcePath)
 					local dst = resolve(cl.destParentPath)
 					if src and dst then
-						local okC = pcall(function()
+						pcall(function()
 							src.Archivable = true
 							local copy = src:Clone()
 							if copy then
@@ -865,15 +918,11 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 			end
 			for _, at in ipairs(data.attrs or {}) do
 				local obj = resolve(at.path)
-				if obj then
-					pcall(function() obj:SetAttribute(at.name, parseVal(at.val, at.valType)) end)
-				end
+				if obj then pcall(function() obj:SetAttribute(at.name, parseVal(at.val, at.valType)) end) end
 			end
 			for _, ed in ipairs(data.edits or {}) do
 				local obj = resolve(ed.path)
-				if obj then
-					pcall(function() obj[ed.prop] = parseVal(ed.val, ed.valType) end)
-				end
+				if obj then pcall(function() obj[ed.prop] = parseVal(ed.val, ed.valType) end) end
 			end
 		end
 
@@ -885,7 +934,7 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 	]], PATCH_FILE)
 
 	qot(bootstrapCode)
-	statusBar.Text = "Saved & queued pre-load script! Rejoining..."
+	statusLbl.Text = "Rejoining with Studio changes..."
 	task.wait(0.25)
 
 	if #Players:GetPlayers() <= 1 then
@@ -895,24 +944,5 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 	end
 end)
 
-btnRefresh.MouseButton1Click:Connect(rebuildTree)
-searchBox:GetPropertyChangedSignal("Text"):Connect(rebuildTree)
-btnCopyPath.MouseButton1Click:Connect(function()
-	if selectedInstance and setclipboard then
-		setclipboard("game." .. selectedInstance:GetFullName())
-		statusBar.Text = "Copied path to clipboard!"
-	end
-end)
-btnViewSrc.MouseButton1Click:Connect(decompileSelected)
-btnDeleteObj.MouseButton1Click:Connect(function()
-	if selectedInstance and selectedInstance.Parent and selectedInstance ~= game then
-		local n = selectedInstance.Name
-		pcall(function() selectedInstance:Destroy() end)
-		selectedInstance = nil
-		setOutputText("")
-		statusBar.Text = "Deleted locally: " .. n
-		rebuildTree()
-	end
-end)
-
-rebuildTree()
+rebuildExplorerTree()
+updateStatus()
