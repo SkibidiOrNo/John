@@ -181,8 +181,6 @@ if isfile and readfile then
 		end
 	end)
 end
-
--- Authentic Classic Dex Layout (Left Icon Sidebar + Right Explorer & Properties Split)
 local gui = Instance.new("ScreenGui")
 gui.Name = "ClassicDexRejoinGui"
 gui.ResetOnSpawn = false
@@ -197,7 +195,6 @@ rootHolder.Active = true
 rootHolder.Draggable = true
 rootHolder.Parent = gui
 
--- Left Vertical Sidebar (Matches Dex's dark navy/charcoal icon strip)
 local sidebar = Instance.new("Frame", rootHolder)
 sidebar.Size = UDim2.new(0, 34, 0, 250)
 sidebar.Position = UDim2.new(0, 0, 0, 0)
@@ -214,7 +211,7 @@ dexLogo.TextColor3 = Color3.fromRGB(95, 185, 255)
 dexLogo.Font = Enum.Font.GothamBold
 dexLogo.TextSize = 11
 
-local function makeSideIcon(txt, y, col, tip)
+local function makeSideIcon(txt, y, col)
 	local b = Instance.new("TextButton", sidebar)
 	b.Size = UDim2.new(1, -4, 0, 26)
 	b.Position = UDim2.new(0, 2, 0, y)
@@ -235,7 +232,7 @@ local sidePasteBtn  = makeSideIcon("P", 118, Color3.fromRGB(130, 225, 215))
 local sideScriptBtn = makeSideIcon("S", 148, Color3.fromRGB(190, 145, 255))
 local sideDelBtn    = makeSideIcon("D", 178, Color3.fromRGB(245, 110, 110))
 local sideHideBtn   = makeSideIcon(">", 214, Color3.fromRGB(200, 200, 200))
--- Main Dock Panel (Right of Sidebar)
+
 local mainPanel = Instance.new("Frame", rootHolder)
 mainPanel.Size = UDim2.new(1, -34, 1, 0)
 mainPanel.Position = UDim2.new(0, 34, 0, 0)
@@ -244,7 +241,6 @@ mainPanel.BackgroundTransparency = 0.08
 mainPanel.BorderSizePixel = 1
 mainPanel.BorderColor3 = Color3.fromRGB(24, 24, 24)
 
--- Top Explorer Header Bar
 local expTopBar = Instance.new("Frame", mainPanel)
 expTopBar.Size = UDim2.new(1, 0, 0, 24)
 expTopBar.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
@@ -280,7 +276,6 @@ local topRefBtn   = makeTopAction("↻", -46, Color3.fromRGB(210, 210, 210))
 local topCloseBtn = makeTopAction("✕", -24, Color3.fromRGB(235, 85, 85))
 topCloseBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
 
--- Filter Workspace Input
 local filterWorkspaceBox = Instance.new("TextBox", mainPanel)
 filterWorkspaceBox.Size = UDim2.new(1, 0, 0, 22)
 filterWorkspaceBox.Position = UDim2.new(0, 0, 0, 24)
@@ -296,7 +291,6 @@ filterWorkspaceBox.TextSize = 13
 filterWorkspaceBox.TextXAlignment = Enum.TextXAlignment.Left
 filterWorkspaceBox.ClearTextOnFocus = false
 
--- Explorer Tree Scroll
 local treeScroll = Instance.new("ScrollingFrame", mainPanel)
 treeScroll.Size = UDim2.new(1, 0, 0, 238)
 treeScroll.Position = UDim2.new(0, 0, 0, 46)
@@ -306,7 +300,6 @@ treeScroll.BorderSizePixel = 0
 treeScroll.ScrollBarThickness = 6
 treeScroll.ScrollBarImageColor3 = Color3.fromRGB(120, 120, 120)
 
--- Insert Popup Menu
 local insertMenu = Instance.new("Frame", mainPanel)
 insertMenu.Size = UDim2.new(0, 165, 0, 150)
 insertMenu.Position = UDim2.new(1, -170, 0, 26)
@@ -337,7 +330,6 @@ for idx, clsName in ipairs(insertClasses) do
 	end)
 end
 
--- Properties Header Bar
 local propTopBar = Instance.new("Frame", mainPanel)
 propTopBar.Size = UDim2.new(1, 0, 0, 22)
 propTopBar.Position = UDim2.new(0, 0, 0, 284)
@@ -355,7 +347,6 @@ propHeaderLbl.Font = Enum.Font.SourceSansBold
 propHeaderLbl.TextSize = 13
 propHeaderLbl.TextXAlignment = Enum.TextXAlignment.Left
 
--- Search Properties Input
 local searchPropBox = Instance.new("TextBox", mainPanel)
 searchPropBox.Size = UDim2.new(1, 0, 0, 22)
 searchPropBox.Position = UDim2.new(0, 0, 0, 306)
@@ -371,7 +362,6 @@ searchPropBox.TextSize = 13
 searchPropBox.TextXAlignment = Enum.TextXAlignment.Left
 searchPropBox.ClearTextOnFocus = false
 
--- Two-Column Properties & Attributes Scroll Grid
 local propScroll = Instance.new("ScrollingFrame", mainPanel)
 propScroll.Size = UDim2.new(1, 0, 1, -362)
 propScroll.Position = UDim2.new(0, 0, 0, 328)
@@ -381,7 +371,6 @@ propScroll.BorderSizePixel = 0
 propScroll.ScrollBarThickness = 6
 propScroll.ScrollBarImageColor3 = Color3.fromRGB(120, 120, 120)
 
--- Bottom Rejoin Patch Footer
 local footer = Instance.new("Frame", mainPanel)
 footer.Size = UDim2.new(1, 0, 0, 34)
 footer.Position = UDim2.new(0, 0, 1, -34)
@@ -422,7 +411,6 @@ btnRejoin.Font = Enum.Font.SourceSansBold
 btnRejoin.TextSize = 12
 Instance.new("UICorner", btnRejoin).CornerRadius = UDim.new(0, 4)
 
--- Floating Script Decompiler Window
 local scriptWin = Instance.new("Frame", gui)
 scriptWin.Size = UDim2.new(0, 460, 0, 330)
 scriptWin.Position = UDim2.new(0.5, -230, 0.5, -165)
@@ -536,7 +524,6 @@ local function getIconTag(inst)
 	return "▫", Color3.fromRGB(175, 185, 200)
 end
 
--- Comprehensive Properties List (Matches Dex's full property inspector + blue boolean checkboxes)
 local ALL_INSPECTABLE_PROPS = {
 	"Archivable", "Name", "Value", "Text", "PlaceholderText",
 	"Visible", "Enabled", "Disabled", "Active", "Draggable", "Modal", "Selectable",
@@ -598,7 +585,6 @@ local function renderPropertiesGrid(inst)
 		rightCell.BorderSizePixel = 1
 		rightCell.BorderColor3 = Color3.fromRGB(56, 56, 56)
 
-		-- Classic Dex Blue Boolean Checkbox
 		local checkBtn = Instance.new("TextButton", rightCell)
 		checkBtn.Size = UDim2.new(0, 14, 0, 14)
 		checkBtn.Position = UDim2.new(0, 6, 0, 4)
@@ -670,7 +656,6 @@ local function renderPropertiesGrid(inst)
 		y += 22
 	end
 
-	-- Core Identity Properties (Like ClassName, Parent in your screenshot)
 	addTextRow("ClassName", inst.ClassName, true)
 	addTextRow("Parent", inst.Parent and inst.Parent.Name or "nil", true)
 
@@ -681,27 +666,19 @@ local function renderPropertiesGrid(inst)
 			if vType == "boolean" then
 				addBoolRow(prop, val, false, function(newBool)
 					local rec = { path = makePortablePath(inst), prop = prop, valType = "boolean", val = tostring(newBool) }
-					if applySinglePatch(rec) then
-						table.insert(pendingEdits, rec)
-						updateStatus()
-					end
+					table.insert(pendingEdits, rec)
+					updateStatus()
 				end)
 			else
 				addTextRow(prop, formatValueForDisplay(val), false, function(newRaw)
 					local rec = { path = makePortablePath(inst), prop = prop, valType = vType, val = newRaw }
-					if applySinglePatch(rec) then
-						table.insert(pendingEdits, rec)
-						updateStatus()
-						if prop == "Name" and _G.__ClassicDexRebuild then
-							_G.__ClassicDexRebuild()
-						end
-					end
+					table.insert(pendingEdits, rec)
+					updateStatus()
 				end)
 			end
 		end
 	end
 
-	-- Attributes Section (Inline Editable + Add New Attribute)
 	local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
 	if okAttr and attrs then
 		for k, v in pairs(attrs) do
@@ -710,18 +687,14 @@ local function renderPropertiesGrid(inst)
 			if aType == "boolean" then
 				addBoolRow("[Attr] " .. aName, v, false, function(newBool)
 					local rec = { path = makePortablePath(inst), name = aName, valType = "boolean", val = tostring(newBool) }
-					if applySingleAttr(rec) then
-						table.insert(pendingAttrs, rec)
-						updateStatus()
-					end
+					table.insert(pendingAttrs, rec)
+					updateStatus()
 				end)
 			else
 				addTextRow("[Attr] " .. aName, formatValueForDisplay(v), false, function(newRaw)
 					local rec = { path = makePortablePath(inst), name = aName, valType = aType, val = newRaw }
-					if applySingleAttr(rec) then
-						table.insert(pendingAttrs, rec)
-						updateStatus()
-					end
+					table.insert(pendingAttrs, rec)
+					updateStatus()
 				end)
 			end
 		end
@@ -735,17 +708,14 @@ local function renderPropertiesGrid(inst)
 			local aType = (string.lower(v) == "true" or string.lower(v) == "false") and "boolean"
 				or (tonumber(v) ~= nil and "number" or "string")
 			local rec = { path = makePortablePath(inst), name = k, valType = aType, val = v }
-			if applySingleAttr(rec) then
-				table.insert(pendingAttrs, rec)
-				updateStatus()
-				renderPropertiesGrid(inst)
-			end
+			table.insert(pendingAttrs, rec)
+			updateStatus()
+			renderPropertiesGrid(inst)
 		end
 	end)
 
 	propScroll.CanvasSize = UDim2.new(0, 0, 0, y + 6)
 end
-
 local function rebuildExplorerTree()
 	for _, ch in ipairs(treeScroll:GetChildren()) do
 		if ch:IsA("TextButton") then ch:Destroy() end
@@ -866,12 +836,8 @@ _G.__ClassicDexInsert = function(clsName)
 	end
 	local objName = clsName .. "_" .. tostring(#selectedInstance:GetChildren() + 1)
 	local rec = { parentPath = makePortablePath(selectedInstance), className = clsName, name = objName }
-	if applySingleCreate(rec) then
-		table.insert(pendingCreates, rec)
-		expandedNodes[selectedInstance] = true
-		rebuildExplorerTree()
-		updateStatus()
-	end
+	table.insert(pendingCreates, rec)
+	updateStatus()
 end
 
 local function triggerClone()
@@ -897,12 +863,8 @@ local function triggerPasteInto()
 		return
 	end
 	local rec = { sourcePath = makePortablePath(clipboardSourceInst), destParentPath = makePortablePath(selectedInstance), newName = clipboardSourceInst.Name }
-	if applySingleClone(rec) then
-		table.insert(pendingClones, rec)
-		expandedNodes[selectedInstance] = true
-		rebuildExplorerTree()
-		updateStatus()
-	end
+	table.insert(pendingClones, rec)
+	updateStatus()
 end
 
 local function triggerViewScript()
@@ -929,7 +891,6 @@ local function triggerViewScript()
 	end)
 end
 
--- Wire Top Bar & Sidebar Buttons
 topAddBtn.MouseButton1Click:Connect(function() insertMenu.Visible = not insertMenu.Visible end)
 sideAddBtn.MouseButton1Click:Connect(function() insertMenu.Visible = not insertMenu.Visible end)
 topCloneBtn.MouseButton1Click:Connect(triggerClone)
@@ -994,6 +955,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 		local HttpService = game:GetService("HttpService")
 		local Players = game:GetService("Players")
 		local patchFile = %q
+
 		if not (isfile and readfile and isfile(patchFile)) then return end
 		local ok, data = pcall(function() return HttpService:JSONDecode(readfile(patchFile)) end)
 		if not ok or type(data) ~= "table" then return end
@@ -1025,7 +987,8 @@ btnRejoin.MouseButton1Click:Connect(function()
 				if r <= 1 and g <= 1 and b <= 1 and string.find(raw, "%%.") then return Color3.new(r, g, b) end
 				return Color3.fromRGB(r, g, b)
 			elseif t == "UDim2" then
-				local xs, xo, ys, yo = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
+				local xs, xo, ys, yo = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
+				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
 			elseif t == "EnumItem" and enumRef then
 				local itemName = string.match(raw, "([^%%.]+)$") or raw
 				local okE, eItem = pcall(function() return enumRef[itemName] end)
@@ -1034,21 +997,32 @@ btnRejoin.MouseButton1Click:Connect(function()
 			return raw
 		end
 
+		local spoofedProps = {}
+		local spoofedAttrs = {}
+
+		local function isProtectedServerFolder(pathStr)
+			local low = string.lower(pathStr)
+			return string.find(low, "^players%.") ~= nil or string.find(low, "savedata") ~= nil or string.find(low, "leaderstats") ~= nil
+		end
+
 		local doneClones = {}
-		local function applyAll()
+		local function syncTargets()
 			for _, cr in ipairs(data.creates or {}) do
-				local p = resolve(cr.parentPath)
-				if p and not p:FindFirstChild(cr.name) then
-					pcall(function()
-						local inst = Instance.new(cr.className)
-						inst.Name = cr.name
-						if inst:IsA("BasePart") then inst.Anchored = true; inst.Size = Vector3.new(4, 1, 4) end
-						inst.Parent = p
-					end)
+				if not isProtectedServerFolder(cr.parentPath) then
+					local p = resolve(cr.parentPath)
+					if p and not p:FindFirstChild(cr.name) then
+						pcall(function()
+							local inst = Instance.new(cr.className)
+							inst.Name = cr.name
+							if inst:IsA("BasePart") then inst.Anchored = true; inst.Size = Vector3.new(4, 1, 4) end
+							inst.Parent = p
+						end)
+					end
 				end
 			end
+
 			for idx, cl in ipairs(data.clones or {}) do
-				if not doneClones[idx] then
+				if not doneClones[idx] and not isProtectedServerFolder(cl.destParentPath) then
 					local src = resolve(cl.sourcePath)
 					local dst = resolve(cl.destParentPath)
 					if src and dst then
@@ -1064,29 +1038,67 @@ btnRejoin.MouseButton1Click:Connect(function()
 					end
 				end
 			end
+
 			for _, at in ipairs(data.attrs or {}) do
 				local obj = resolve(at.path)
-				if obj then pcall(function() obj:SetAttribute(at.name, parseVal(at.val, at.valType)) end) end
+				if obj then
+					local parsed = parseVal(at.val, at.valType)
+					if isProtectedServerFolder(at.path) and hookmetamethod then
+						spoofedAttrs[obj] = spoofedAttrs[obj] or {}
+						spoofedAttrs[obj][at.name] = parsed
+					else
+						pcall(function() obj:SetAttribute(at.name, parsed) end)
+					end
+				end
 			end
+
 			for _, ed in ipairs(data.edits or {}) do
 				local obj = resolve(ed.path)
 				if obj then
 					local enumRef = nil
 					if ed.valType == "EnumItem" then pcall(function() enumRef = obj[ed.prop].EnumType end) end
-					pcall(function() obj[ed.prop] = parseVal(ed.val, ed.valType, enumRef) end)
+					local parsed = parseVal(ed.val, ed.valType, enumRef)
+					if isProtectedServerFolder(ed.path) and hookmetamethod then
+						spoofedProps[obj] = spoofedProps[obj] or {}
+						spoofedProps[obj][ed.prop] = parsed
+					else
+						pcall(function() obj[ed.prop] = parsed end)
+					end
 				end
 			end
 		end
 
-		applyAll()
-		game.DescendantAdded:Connect(applyAll)
+		if hookmetamethod and checkcaller then
+			local oldIndex
+			oldIndex = hookmetamethod(game, "__index", function(self, key)
+				if not checkcaller() and spoofedProps[self] and spoofedProps[self][key] ~= nil then
+					return spoofedProps[self][key]
+				end
+				return oldIndex(self, key)
+			end)
+
+			local oldNamecall
+			oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+				local method = getnamecallmethod()
+				if not checkcaller() and method == "GetAttribute" and spoofedAttrs[self] then
+					local attrKey = ...
+					if spoofedAttrs[self][attrKey] ~= nil then
+						return spoofedAttrs[self][attrKey]
+					end
+				end
+				return oldNamecall(self, ...)
+			end)
+		end
+
+		syncTargets()
+		game.DescendantAdded:Connect(syncTargets)
 		task.spawn(function()
-			for _ = 1, 45 do applyAll(); task.wait(0.15) end
+			for _ = 1, 50 do syncTargets(); task.wait(0.15) end
 		end)
 	]], PATCH_FILE)
 
 	qot(bootstrapCode)
-	statusLbl.Text = "Rejoining..."
+	statusLbl.Text = "Queued hook! Rejoining..."
 	task.wait(0.25)
 
 	if #Players:GetPlayers() <= 1 then
