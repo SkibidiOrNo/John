@@ -11,21 +11,42 @@ local Teams = game:GetService("Teams")
 local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
+while not player do
+	task.wait()
+	player = Players.LocalPlayer
+end
 
-local oldGui = playerGui:FindFirstChild("MiniDexRejoinGui")
-if oldGui then oldGui:Destroy() end
+local playerGui = player:WaitForChild("PlayerGui", 10)
+
+local function getUiParent()
+	if gethui then
+		local ok, h = pcall(gethui)
+		if ok and h then return h end
+	end
+	local okCg, cg = pcall(function() return game:GetService("CoreGui") end)
+	if okCg and cg then return cg end
+	return playerGui
+end
+
+local uiRoot = getUiParent()
+for _, container in ipairs({ uiRoot, playerGui }) do
+	if container then
+		local old = container:FindFirstChild("MiniDexRejoinGui")
+		if old then old:Destroy() end
+	end
+end
 
 local PATCH_FOLDER = "MiniDex_RejoinPatches"
-if isfolder and makefolder and not isfolder(PATCH_FOLDER) then
-	pcall(function() makefolder(PATCH_FOLDER) end)
+if isfolder and makefolder then
+	pcall(function()
+		if not isfolder(PATCH_FOLDER) then makefolder(PATCH_FOLDER) end
+	end)
 end
 
 local PATCH_FILE = PATCH_FOLDER .. "/" .. tostring(game.PlaceId) .. ".json"
-local pendingEdits = {}   -- { { path = "Players.Name.PlayerGui...", prop = "Text", valType = "string", val = "..." } }
-local pendingCreates = {} -- { { parentPath = "...", className = "Folder", name = "NewItem" } }
+local pendingEdits = {}
+local pendingCreates = {}
 
--- Resolve path like "Players.LocalPlayer.PlayerGui.ScreenGui.Frame"
 local function resolvePath(fullPath)
 	local segs = string.split(fullPath, ".")
 	local curr = game
@@ -41,9 +62,7 @@ local function resolvePath(fullPath)
 end
 
 local function makePortablePath(inst)
-	if inst == player then
-		return "Players.__LOCALPLAYER__"
-	end
+	if inst == player then return "Players.__LOCALPLAYER__" end
 	if inst:IsDescendantOf(player) then
 		local full = inst:GetFullName()
 		local prefix = "Players." .. player.Name
@@ -76,9 +95,7 @@ local function applySinglePatch(edit)
 	local obj = resolvePath(edit.path)
 	if not obj then return false end
 	local val = parseTypedValue(edit.val, edit.valType)
-	local ok = pcall(function()
-		obj[edit.prop] = val
-	end)
+	local ok = pcall(function() obj[edit.prop] = val end)
 	return ok
 end
 
@@ -99,31 +116,23 @@ local function applySingleCreate(item)
 	return ok and created ~= nil
 end
 
--- Auto-apply any saved rejoin patches immediately on startup
-if isfile and readfile and isfile(PATCH_FILE) then
-	local okDec, saved = pcall(function()
-		return HttpService:JSONDecode(readfile(PATCH_FILE))
-	end)
-	if okDec and type(saved) == "table" then
-		pendingEdits = saved.edits or {}
-		pendingCreates = saved.creates or {}
-		task.spawn(function()
-			-- Retry rapidly during initial game load so GUIs and replicated instances catch edits early
-			for _ = 1, 25 do
-				for _, cr in ipairs(pendingCreates) do applySingleCreate(cr) end
-				for _, ed in ipairs(pendingEdits) do applySinglePatch(ed) end
-				task.wait(0.2)
+if isfile and readfile then
+	pcall(function()
+		if isfile(PATCH_FILE) then
+			local saved = HttpService:JSONDecode(readfile(PATCH_FILE))
+			if type(saved) == "table" then
+				pendingEdits = saved.edits or {}
+				pendingCreates = saved.creates or {}
 			end
-		end)
-	end
+		end
+	end)
 end
 
--- Build Clean Draggable UI (Same Sleek Mini Dex Layout)
 local gui = Instance.new("ScreenGui")
 gui.Name = "MiniDexRejoinGui"
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = playerGui
+gui.Parent = uiRoot
 
 local frame = Instance.new("Frame")
 frame.Size = UDim2.new(0, 650, 0, 445)
@@ -178,7 +187,6 @@ btnClose.Font = Enum.Font.GothamBold
 btnClose.TextSize = 12
 Instance.new("UICorner", btnClose).CornerRadius = UDim.new(0, 6)
 btnClose.MouseButton1Click:Connect(function() gui:Destroy() end)
--- Left Panel: Search + Full Hierarchy Tree (Including PlayerGui & Backpack)
 local searchBox = Instance.new("TextBox", frame)
 searchBox.Size = UDim2.new(0, 255, 0, 28)
 searchBox.Position = UDim2.new(0, 10, 0, 38)
@@ -199,7 +207,6 @@ treeScroll.ScrollBarThickness = 5
 treeScroll.BorderSizePixel = 0
 Instance.new("UICorner", treeScroll).CornerRadius = UDim.new(0, 8)
 
--- Right Panel: Inspector, Script Decompiler, Property Editor & Instance Creator
 local rightPanel = Instance.new("Frame", frame)
 rightPanel.Size = UDim2.new(1, -285, 1, -70)
 rightPanel.Position = UDim2.new(0, 275, 0, 38)
@@ -231,13 +238,11 @@ local function makeBtn(txt, x, y, w, h, col)
 	return b
 end
 
--- Row 1: Standard Dex Actions
 local btnCopyPath  = makeBtn("Copy Path", 8, 30, 82, 24, Color3.fromRGB(65, 125, 205))
 local btnViewSrc   = makeBtn("Decompile", 94, 30, 82, 24, Color3.fromRGB(130, 85, 195))
 local btnCopyOut   = makeBtn("Copy Out", 180, 30, 82, 24, Color3.fromRGB(55, 135, 165))
 local btnDeleteObj = makeBtn("Delete", 266, 30, 88, 24, Color3.fromRGB(185, 55, 55))
 
--- Row 2: Property Editor (Queue Edit for Rejoin + Apply Now)
 local propNameBox = Instance.new("TextBox", rightPanel)
 propNameBox.Size = UDim2.new(0, 115, 0, 24)
 propNameBox.Position = UDim2.new(0, 8, 0, 58)
@@ -262,7 +267,6 @@ Instance.new("UICorner", propValBox).CornerRadius = UDim.new(0, 6)
 
 local btnQueueEdit = makeBtn("Queue Edit", 281, 58, 73, 24, Color3.fromRGB(45, 155, 95))
 
--- Row 3: Add New Object Inside Selected Parent
 local addClassIdx = 1
 local addClasses = { "Folder", "StringValue", "NumberValue", "BoolValue", "Part" }
 local btnCycleClass = makeBtn("Add: Folder", 8, 86, 115, 24, Color3.fromRGB(70, 80, 100))
@@ -284,7 +288,6 @@ Instance.new("UICorner", addNameBox).CornerRadius = UDim.new(0, 6)
 
 local btnQueueAdd = makeBtn("Queue Add", 281, 86, 73, 24, Color3.fromRGB(55, 145, 215))
 
--- Output / Script Viewer Box
 local outputScroll = Instance.new("ScrollingFrame", rightPanel)
 outputScroll.Size = UDim2.new(1, -16, 1, -122)
 outputScroll.Position = UDim2.new(0, 8, 0, 116)
@@ -308,7 +311,6 @@ outputBox.TextWrapped = true
 outputBox.ClearTextOnFocus = false
 outputBox.TextEditable = false
 
--- Bottom Bar: Status + "MAKE CHANGES & REJOIN" Button
 local statusBar = Instance.new("TextLabel", frame)
 statusBar.Size = UDim2.new(1, -215, 0, 24)
 statusBar.Position = UDim2.new(0, 10, 1, -28)
@@ -330,29 +332,36 @@ btnMakeChangesRejoin.Font = Enum.Font.GothamBold
 btnMakeChangesRejoin.TextSize = 11
 Instance.new("UICorner", btnMakeChangesRejoin).CornerRadius = UDim.new(0, 6)
 local expandedNodes = {
-	[playerGui] = true,
 	[StarterGui] = true,
 	[ReplicatedStorage] = true,
 	[workspace] = true,
 }
+if playerGui then expandedNodes[playerGui] = true end
+
 local selectedInstance = nil
 local decompFn = decompile or (syn and syn.decompile)
 
--- Includes PlayerGui, Backpack, PlayerScripts, StarterGui, ReplicatedFirst, ReplicatedStorage, etc.
-local rootContainers = {
-	playerGui,
-	player:FindFirstChild("Backpack"),
-	player:FindFirstChild("PlayerScripts"),
-	StarterGui,
-	StarterPack,
-	StarterPlayer,
-	ReplicatedFirst,
-	ReplicatedStorage,
-	workspace,
-	Lighting,
-	Teams,
-	SoundService,
-}
+local function getRootContainers()
+	local list = {}
+	local candidates = {
+		playerGui,
+		player:FindFirstChild("Backpack"),
+		player:FindFirstChild("PlayerScripts"),
+		StarterGui,
+		StarterPack,
+		StarterPlayer,
+		ReplicatedFirst,
+		ReplicatedStorage,
+		workspace,
+		Lighting,
+		Teams,
+		SoundService,
+	}
+	for _, item in ipairs(candidates) do
+		if item then list[#list + 1] = item end
+	end
+	return list
+end
 
 local function setOutputText(str)
 	outputBox.Text = str
@@ -459,6 +468,7 @@ local function rebuildTree()
 	local y = 4
 	local rowCount = 0
 	local MAX_ROWS = 500
+	local roots = getRootContainers()
 
 	local function addRow(inst, depth)
 		if not inst or inst == gui or inst:IsDescendantOf(gui) then return end
@@ -504,32 +514,27 @@ local function rebuildTree()
 	end
 
 	if query ~= "" then
-		for _, srv in ipairs(rootContainers) do
-			if srv then
-				for _, desc in ipairs(srv:GetDescendants()) do
-					if desc ~= gui and not desc:IsDescendantOf(gui) then
-						if string.find(string.lower(desc.Name), query, 1, true)
-							or string.find(string.lower(desc.ClassName), query, 1, true) then
-							addRow(desc, 0)
-							if rowCount >= MAX_ROWS then break end
-						end
+		for _, srv in ipairs(roots) do
+			for _, desc in ipairs(srv:GetDescendants()) do
+				if desc ~= gui and not desc:IsDescendantOf(gui) then
+					if string.find(string.lower(desc.Name), query, 1, true)
+						or string.find(string.lower(desc.ClassName), query, 1, true) then
+						addRow(desc, 0)
+						if rowCount >= MAX_ROWS then break end
 					end
 				end
 			end
 			if rowCount >= MAX_ROWS then break end
 		end
 	else
-		for _, srv in ipairs(rootContainers) do
-			if srv then
-				addRow(srv, 0)
-			end
+		for _, srv in ipairs(roots) do
+			addRow(srv, 0)
 		end
 	end
 
 	treeScroll.CanvasSize = UDim2.new(0, 0, 0, y + 8)
 end
 
--- Queue a Property Edit (Applies live immediately + saves for Rejoin)
 btnQueueEdit.MouseButton1Click:Connect(function()
 	if not selectedInstance or selectedInstance == game then
 		statusBar.Text = "Select an object in the tree first!"
@@ -560,7 +565,6 @@ btnQueueEdit.MouseButton1Click:Connect(function()
 	updateQueueLabel()
 end)
 
--- Queue a New Object Addition inside Selected Parent
 btnQueueAdd.MouseButton1Click:Connect(function()
 	if not selectedInstance or selectedInstance == game then
 		statusBar.Text = "Select a parent Folder/Gui/Service first!"
@@ -590,7 +594,6 @@ btnClearPatches.MouseButton1Click:Connect(function()
 	updateQueueLabel()
 end)
 
--- Save Patches & Queue Early-Execution Bootstrapper via queue_on_teleport, then Rejoin
 btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 	if not writefile then
 		statusBar.Text = "Executor lacks writefile() for rejoin persistence!"
@@ -603,13 +606,8 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 		return
 	end
 
-	local json = HttpService:JSONEncode({
-		edits = pendingEdits,
-		creates = pendingCreates,
-	})
-	writefile(PATCH_FILE, json)
+	writefile(PATCH_FILE, HttpService:JSONEncode({ edits = pendingEdits, creates = pendingCreates }))
 
-	-- Early-execution payload queued before the game finishes loading on rejoin
 	local bootstrapCode = string.format([[
 		local HttpService = game:GetService("HttpService")
 		local Players = game:GetService("Players")
@@ -623,7 +621,7 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 			local curr = game
 			for i, seg in ipairs(segs) do
 				if i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
-					curr = Players.LocalPlayer or Players:WaitForChild(Players.LocalPlayer and Players.LocalPlayer.Name or "", 5)
+					curr = Players.LocalPlayer
 				else
 					curr = curr:FindFirstChild(seg)
 				end
@@ -668,26 +666,18 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 			end
 		end
 
-		-- Run immediately before game finishes loading, then keep enforcing as GUIs/maps replicate
 		applyAll()
-		game.DescendantAdded:Connect(function()
-			applyAll()
-		end)
+		game.DescendantAdded:Connect(applyAll)
 		task.spawn(function()
-			for _ = 1, 40 do
-				applyAll()
-				task.wait(0.15)
-			end
+			for _ = 1, 40 do applyAll(); task.wait(0.15) end
 		end)
 	]], PATCH_FILE)
 
 	qot(bootstrapCode)
-	statusBar.Text = "Saved patches & queued pre-load script! Rejoining..."
+	statusBar.Text = "Saved & queued pre-load script! Rejoining..."
 	task.wait(0.25)
 
 	if #Players:GetPlayers() <= 1 then
-		Players.LocalPlayer:Kick("\nRejoining with Mini Dex patches...")
-		task.wait(0.5)
 		TeleportService:Teleport(game.PlaceId, player)
 	else
 		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
