@@ -46,6 +46,9 @@ end
 local PATCH_FILE = PATCH_FOLDER .. "/" .. tostring(game.PlaceId) .. ".json"
 local pendingEdits = {}
 local pendingCreates = {}
+local pendingAttrs = {}
+local pendingClones = {}
+local clipboardSourceInst = nil
 
 local function resolvePath(fullPath)
 	local segs = string.split(fullPath, ".")
@@ -54,7 +57,8 @@ local function resolvePath(fullPath)
 		if i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
 			curr = player
 		else
-			curr = curr:FindFirstChild(seg)
+			local ok, found = pcall(function() return curr:FindFirstChild(seg) end)
+			curr = ok and found or nil
 		end
 		if not curr then return nil end
 	end
@@ -91,11 +95,28 @@ local function parseTypedValue(rawStr, valType)
 	return rawStr
 end
 
+local function autoDetectAttributeValue(rawStr)
+	local lower = string.lower(rawStr)
+	if lower == "true" then return true, "boolean" end
+	if lower == "false" then return false, "boolean" end
+	local num = tonumber(rawStr)
+	if num ~= nil then return num, "number" end
+	return rawStr, "string"
+end
+
 local function applySinglePatch(edit)
 	local obj = resolvePath(edit.path)
 	if not obj then return false end
 	local val = parseTypedValue(edit.val, edit.valType)
 	local ok = pcall(function() obj[edit.prop] = val end)
+	return ok
+end
+
+local function applySingleAttr(attr)
+	local obj = resolvePath(attr.path)
+	if not obj then return false end
+	local val = parseTypedValue(attr.val, attr.valType)
+	local ok = pcall(function() obj:SetAttribute(attr.name, val) end)
 	return ok
 end
 
@@ -116,6 +137,22 @@ local function applySingleCreate(item)
 	return ok and created ~= nil
 end
 
+local function applySingleClone(cl)
+	local srcObj = resolvePath(cl.sourcePath)
+	local dstParent = resolvePath(cl.destParentPath)
+	if not (srcObj and dstParent) then return false end
+	local ok, cloned = pcall(function()
+		srcObj.Archivable = true
+		local copy = srcObj:Clone()
+		if copy then
+			copy.Name = cl.newName or srcObj.Name
+			copy.Parent = dstParent
+		end
+		return copy
+	end)
+	return ok and cloned ~= nil
+end
+
 if isfile and readfile then
 	pcall(function()
 		if isfile(PATCH_FILE) then
@@ -123,6 +160,8 @@ if isfile and readfile then
 			if type(saved) == "table" then
 				pendingEdits = saved.edits or {}
 				pendingCreates = saved.creates or {}
+				pendingAttrs = saved.attrs or {}
+				pendingClones = saved.clones or {}
 			end
 		end
 	end)
@@ -135,8 +174,8 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = uiRoot
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 650, 0, 445)
-frame.Position = UDim2.new(0.5, -325, 0.5, -222)
+frame.Size = UDim2.new(0, 665, 0, 475)
+frame.Position = UDim2.new(0.5, -332, 0.5, -237)
 frame.BackgroundColor3 = Color3.fromRGB(20, 24, 32)
 frame.BackgroundTransparency = 0.04
 frame.Active = true
@@ -151,7 +190,7 @@ local title = Instance.new("TextLabel", frame)
 title.Size = UDim2.new(1, -180, 0, 30)
 title.Position = UDim2.new(0, 12, 0, 4)
 title.BackgroundTransparency = 1
-title.Text = "MINI DEX EXPLORER + REJOIN PATCHER"
+title.Text = "FULL GAME DEX EXPLORER + REJOIN PATCHER"
 title.TextColor3 = Color3.fromRGB(120, 225, 255)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 13
@@ -192,7 +231,7 @@ searchBox.Size = UDim2.new(0, 255, 0, 28)
 searchBox.Position = UDim2.new(0, 10, 0, 38)
 searchBox.BackgroundColor3 = Color3.fromRGB(32, 38, 48)
 searchBox.Text = ""
-searchBox.PlaceholderText = "Search GUI, Script, Folder, Part..."
+searchBox.PlaceholderText = "Search Players, SaveData, Settings, GUI..."
 searchBox.TextColor3 = Color3.new(1, 1, 1)
 searchBox.Font = Enum.Font.Code
 searchBox.TextSize = 11
@@ -238,46 +277,75 @@ local function makeBtn(txt, x, y, w, h, col)
 	return b
 end
 
-local btnCopyPath  = makeBtn("Copy Path", 8, 30, 82, 24, Color3.fromRGB(65, 125, 205))
-local btnViewSrc   = makeBtn("Decompile", 94, 30, 82, 24, Color3.fromRGB(130, 85, 195))
-local btnCopyOut   = makeBtn("Copy Out", 180, 30, 82, 24, Color3.fromRGB(55, 135, 165))
-local btnDeleteObj = makeBtn("Delete", 266, 30, 88, 24, Color3.fromRGB(185, 55, 55))
+-- Row 1: Path, Decompile, Clone, Paste Into, Delete
+local btnCopyPath  = makeBtn("Path", 8, 30, 54, 24, Color3.fromRGB(65, 125, 205))
+local btnViewSrc   = makeBtn("Decompile", 66, 30, 74, 24, Color3.fromRGB(130, 85, 195))
+local btnCloneObj  = makeBtn("Clone", 144, 30, 62, 24, Color3.fromRGB(55, 145, 175))
+local btnPasteInto = makeBtn("Paste Into", 210, 30, 82, 24, Color3.fromRGB(45, 155, 125))
+local btnDeleteObj = makeBtn("Delete", 296, 30, 74, 24, Color3.fromRGB(185, 55, 55))
 
+-- Row 2: Property Editor
 local propNameBox = Instance.new("TextBox", rightPanel)
-propNameBox.Size = UDim2.new(0, 115, 0, 24)
+propNameBox.Size = UDim2.new(0, 120, 0, 24)
 propNameBox.Position = UDim2.new(0, 8, 0, 58)
 propNameBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
 propNameBox.Text = ""
-propNameBox.PlaceholderText = "Property (e.g. Text)"
+propNameBox.PlaceholderText = "Property (Value/Text)"
 propNameBox.TextColor3 = Color3.new(1, 1, 1)
 propNameBox.Font = Enum.Font.Code
 propNameBox.TextSize = 11
 Instance.new("UICorner", propNameBox).CornerRadius = UDim.new(0, 6)
 
 local propValBox = Instance.new("TextBox", rightPanel)
-propValBox.Size = UDim2.new(0, 150, 0, 24)
-propValBox.Position = UDim2.new(0, 127, 0, 58)
+propValBox.Size = UDim2.new(0, 158, 0, 24)
+propValBox.Position = UDim2.new(0, 132, 0, 58)
 propValBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
 propValBox.Text = ""
-propValBox.PlaceholderText = "New Value..."
+propValBox.PlaceholderText = "New Property Value..."
 propValBox.TextColor3 = Color3.new(1, 1, 1)
 propValBox.Font = Enum.Font.Code
 propValBox.TextSize = 11
 Instance.new("UICorner", propValBox).CornerRadius = UDim.new(0, 6)
 
-local btnQueueEdit = makeBtn("Queue Edit", 281, 58, 73, 24, Color3.fromRGB(45, 155, 95))
+local btnQueueEdit = makeBtn("Queue Prop", 294, 58, 76, 24, Color3.fromRGB(45, 155, 95))
 
+-- Row 3: Attribute Editor (SetAttribute)
+local attrNameBox = Instance.new("TextBox", rightPanel)
+attrNameBox.Size = UDim2.new(0, 120, 0, 24)
+attrNameBox.Position = UDim2.new(0, 8, 0, 86)
+attrNameBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+attrNameBox.Text = ""
+attrNameBox.PlaceholderText = "Attribute Name..."
+attrNameBox.TextColor3 = Color3.new(1, 1, 1)
+attrNameBox.Font = Enum.Font.Code
+attrNameBox.TextSize = 11
+Instance.new("UICorner", attrNameBox).CornerRadius = UDim.new(0, 6)
+
+local attrValBox = Instance.new("TextBox", rightPanel)
+attrValBox.Size = UDim2.new(0, 158, 0, 24)
+attrValBox.Position = UDim2.new(0, 132, 0, 86)
+attrValBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+attrValBox.Text = ""
+attrValBox.PlaceholderText = "Attribute Value..."
+attrValBox.TextColor3 = Color3.new(1, 1, 1)
+attrValBox.Font = Enum.Font.Code
+attrValBox.TextSize = 11
+Instance.new("UICorner", attrValBox).CornerRadius = UDim.new(0, 6)
+
+local btnQueueAttr = makeBtn("Queue Attr", 294, 86, 76, 24, Color3.fromRGB(155, 95, 205))
+
+-- Row 4: Add New Object Inside Selected Parent
 local addClassIdx = 1
-local addClasses = { "Folder", "StringValue", "NumberValue", "BoolValue", "Part" }
-local btnCycleClass = makeBtn("Add: Folder", 8, 86, 115, 24, Color3.fromRGB(70, 80, 100))
+local addClasses = { "Folder", "StringValue", "NumberValue", "IntValue", "BoolValue", "Part" }
+local btnCycleClass = makeBtn("Add: Folder", 8, 114, 120, 24, Color3.fromRGB(70, 80, 100))
 btnCycleClass.MouseButton1Click:Connect(function()
 	addClassIdx = (addClassIdx % #addClasses) + 1
 	btnCycleClass.Text = "Add: " .. addClasses[addClassIdx]
 end)
 
 local addNameBox = Instance.new("TextBox", rightPanel)
-addNameBox.Size = UDim2.new(0, 150, 0, 24)
-addNameBox.Position = UDim2.new(0, 127, 0, 86)
+addNameBox.Size = UDim2.new(0, 158, 0, 24)
+addNameBox.Position = UDim2.new(0, 132, 0, 114)
 addNameBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
 addNameBox.Text = "CustomItem"
 addNameBox.PlaceholderText = "New Object Name..."
@@ -286,11 +354,12 @@ addNameBox.Font = Enum.Font.Code
 addNameBox.TextSize = 11
 Instance.new("UICorner", addNameBox).CornerRadius = UDim.new(0, 6)
 
-local btnQueueAdd = makeBtn("Queue Add", 281, 86, 73, 24, Color3.fromRGB(55, 145, 215))
+local btnQueueAdd = makeBtn("Queue Add", 294, 114, 76, 24, Color3.fromRGB(55, 145, 215))
 
+-- Output / Script Viewer Box
 local outputScroll = Instance.new("ScrollingFrame", rightPanel)
-outputScroll.Size = UDim2.new(1, -16, 1, -122)
-outputScroll.Position = UDim2.new(0, 8, 0, 116)
+outputScroll.Size = UDim2.new(1, -16, 1, -150)
+outputScroll.Position = UDim2.new(0, 8, 0, 144)
 outputScroll.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
 outputScroll.ScrollBarThickness = 6
 outputScroll.BorderSizePixel = 0
@@ -300,7 +369,7 @@ local outputBox = Instance.new("TextBox", outputScroll)
 outputBox.Size = UDim2.new(1, -10, 1, 0)
 outputBox.Position = UDim2.new(0, 5, 0, 4)
 outputBox.BackgroundTransparency = 1
-outputBox.Text = "Select any GUI, Script, Folder, or Part to inspect, edit, or add items.\nClick 'MAKE CHANGES & REJOIN' below to apply before game loads."
+outputBox.Text = "Select any object to edit Properties or Attributes, or use Clone -> Paste Into.\nClick 'MAKE CHANGES & REJOIN' below to apply before game loads."
 outputBox.TextColor3 = Color3.fromRGB(220, 232, 245)
 outputBox.Font = Enum.Font.Code
 outputBox.TextSize = 11
@@ -315,7 +384,7 @@ local statusBar = Instance.new("TextLabel", frame)
 statusBar.Size = UDim2.new(1, -215, 0, 24)
 statusBar.Position = UDim2.new(0, 10, 1, -28)
 statusBar.BackgroundTransparency = 1
-statusBar.Text = string.format("Queued: %d edits, %d adds", #pendingEdits, #pendingCreates)
+statusBar.Text = string.format("Queued: %d props, %d attrs, %d adds, %d clones", #pendingEdits, #pendingAttrs, #pendingCreates, #pendingClones)
 statusBar.TextColor3 = Color3.fromRGB(175, 225, 195)
 statusBar.Font = Enum.Font.Code
 statusBar.TextSize = 11
@@ -332,35 +401,49 @@ btnMakeChangesRejoin.Font = Enum.Font.GothamBold
 btnMakeChangesRejoin.TextSize = 11
 Instance.new("UICorner", btnMakeChangesRejoin).CornerRadius = UDim.new(0, 6)
 local expandedNodes = {
-	[StarterGui] = true,
+	[Players] = true,
+	[player] = true,
 	[ReplicatedStorage] = true,
 	[workspace] = true,
 }
-if playerGui then expandedNodes[playerGui] = true end
 
 local selectedInstance = nil
 local decompFn = decompile or (syn and syn.decompile)
 
-local function getRootContainers()
-	local list = {}
-	local candidates = {
-		playerGui,
-		player:FindFirstChild("Backpack"),
-		player:FindFirstChild("PlayerScripts"),
+local function getAllGameServices()
+	local ordered = {
+		Players,
+		workspace,
+		ReplicatedStorage,
+		ReplicatedFirst,
 		StarterGui,
 		StarterPack,
 		StarterPlayer,
-		ReplicatedFirst,
-		ReplicatedStorage,
-		workspace,
 		Lighting,
 		Teams,
 		SoundService,
 	}
-	for _, item in ipairs(candidates) do
-		if item then list[#list + 1] = item end
+	local seen = {}
+	local result = {}
+	for _, srv in ipairs(ordered) do
+		if srv then
+			seen[srv] = true
+			result[#result + 1] = srv
+		end
 	end
-	return list
+	local okKids, allKids = pcall(function() return game:GetChildren() end)
+	if okKids and allKids then
+		for _, child in ipairs(allKids) do
+			if not seen[child] then
+				local okName = pcall(function() return child.Name end)
+				if okName then
+					seen[child] = true
+					result[#result + 1] = child
+				end
+			end
+		end
+	end
+	return result
 end
 
 local function setOutputText(str)
@@ -375,7 +458,10 @@ local function setOutputText(str)
 end
 
 local function updateQueueLabel()
-	statusBar.Text = string.format("Queued: %d edits, %d adds (Ready to Rejoin)", #pendingEdits, #pendingCreates)
+	statusBar.Text = string.format(
+		"Queued: %d props, %d attrs, %d adds, %d clones",
+		#pendingEdits, #pendingAttrs, #pendingCreates, #pendingClones
+	)
 end
 
 local function inspectInstance(inst)
@@ -420,17 +506,34 @@ local function inspectInstance(inst)
 		propValBox.Text = firstEditableVal
 	end
 
+	local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
+	if okAttr and attrs and next(attrs) ~= nil then
+		table.insert(lines, "\n--- ATTRIBUTES ---")
+		local firstAttrName, firstAttrVal
+		for k, v in pairs(attrs) do
+			table.insert(lines, string.format("%-22s %s (%s)", tostring(k) .. ":", tostring(v), typeof(v)))
+			if not firstAttrName then
+				firstAttrName = tostring(k)
+				firstAttrVal = tostring(v)
+			end
+		end
+		if firstAttrName then
+			attrNameBox.Text = firstAttrName
+			attrValBox.Text = firstAttrVal
+		end
+	end
+
 	setOutputText(table.concat(lines, "\n"))
 end
 
 local function decompileSelected()
 	local inst = selectedInstance
 	if not inst then
-		setOutputText("Select a LocalScript or ModuleScript (inside PlayerGui, StarterGui, ReplicatedFirst, etc.) first.")
+		setOutputText("Select a LocalScript or ModuleScript first.")
 		return
 	end
 	if not (inst:IsA("LocalScript") or inst:IsA("ModuleScript")) then
-		setOutputText("-- Cannot decompile " .. inst.ClassName .. " (only LocalScript / ModuleScript bytecode replicates to client).")
+		setOutputText("-- Cannot decompile " .. inst.ClassName .. " (only LocalScript / ModuleScript replicates to client).")
 		return
 	end
 	if not decompFn then
@@ -449,9 +552,11 @@ local function decompileSelected()
 end
 
 local function getClassBadgeColor(inst)
-	if inst:IsA("LocalScript") then return Color3.fromRGB(95, 185, 255)
+	if inst:IsA("Player") then return Color3.fromRGB(255, 235, 110)
+	elseif inst:IsA("LocalScript") then return Color3.fromRGB(95, 185, 255)
 	elseif inst:IsA("ModuleScript") then return Color3.fromRGB(185, 130, 255)
 	elseif inst:IsA("Script") then return Color3.fromRGB(255, 135, 105)
+	elseif inst:IsA("ValueBase") then return Color3.fromRGB(120, 245, 185)
 	elseif inst:IsA("LayerCollector") or inst:IsA("GuiObject") then return Color3.fromRGB(255, 185, 120)
 	elseif inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") then return Color3.fromRGB(255, 215, 85)
 	elseif inst:IsA("Folder") or inst:IsA("Model") then return Color3.fromRGB(145, 220, 145)
@@ -467,15 +572,17 @@ local function rebuildTree()
 	local query = string.lower(string.gsub(searchBox.Text, "^%s*(.-)%s*$", "%1"))
 	local y = 4
 	local rowCount = 0
-	local MAX_ROWS = 500
-	local roots = getRootContainers()
+	local MAX_ROWS = 600
+	local roots = getAllGameServices()
 
 	local function addRow(inst, depth)
 		if not inst or inst == gui or inst:IsDescendantOf(gui) then return end
 		if rowCount >= MAX_ROWS then return end
-		rowCount += 1
 
-		local children = inst:GetChildren()
+		local okKids, children = pcall(function() return inst:GetChildren() end)
+		if not okKids or not children then return end
+
+		rowCount += 1
 		local hasKids = (#children > 0)
 		local isOpen = expandedNodes[inst] == true
 
@@ -493,8 +600,7 @@ local function rebuildTree()
 
 		local indent = string.rep("  ", depth)
 		local arrow = (query == "" and hasKids) and (isOpen and "[-] " or "[+] ") or "    "
-		local displayRoot = (inst == playerGui) and "PlayerGui (LocalPlayer)" or inst.Name
-		row.Text = string.format("%s%s%s (%s)", indent, arrow, displayRoot, inst.ClassName)
+		row.Text = string.format("%s%s%s (%s)", indent, arrow, inst.Name, inst.ClassName)
 
 		row.MouseButton1Click:Connect(function()
 			if query == "" and hasKids then
@@ -515,12 +621,16 @@ local function rebuildTree()
 
 	if query ~= "" then
 		for _, srv in ipairs(roots) do
-			for _, desc in ipairs(srv:GetDescendants()) do
-				if desc ~= gui and not desc:IsDescendantOf(gui) then
-					if string.find(string.lower(desc.Name), query, 1, true)
-						or string.find(string.lower(desc.ClassName), query, 1, true) then
-						addRow(desc, 0)
-						if rowCount >= MAX_ROWS then break end
+			local okDesc, descs = pcall(function() return srv:GetDescendants() end)
+			if okDesc and descs then
+				for _, desc in ipairs(descs) do
+					if desc ~= gui and not desc:IsDescendantOf(gui) then
+						local okInfo, dName, dClass = pcall(function() return desc.Name, desc.ClassName end)
+						if okInfo and (string.find(string.lower(dName), query, 1, true)
+							or string.find(string.lower(dClass), query, 1, true)) then
+							addRow(desc, 0)
+							if rowCount >= MAX_ROWS then break end
+						end
 					end
 				end
 			end
@@ -535,6 +645,46 @@ local function rebuildTree()
 	treeScroll.CanvasSize = UDim2.new(0, 0, 0, y + 8)
 end
 
+-- Clone & Paste Into handlers
+btnCloneObj.MouseButton1Click:Connect(function()
+	if not selectedInstance or selectedInstance == game then
+		statusBar.Text = "Select an object or folder to Clone first!"
+		return
+	end
+	clipboardSourceInst = selectedInstance
+	statusBar.Text = string.format("Copied '%s' (%s) — select destination & click 'Paste Into'", selectedInstance.Name, selectedInstance.ClassName)
+end)
+
+btnPasteInto.MouseButton1Click:Connect(function()
+	if not clipboardSourceInst or not clipboardSourceInst.Parent then
+		statusBar.Text = "Click 'Clone' on a source object first!"
+		return
+	end
+	if not selectedInstance or selectedInstance == game then
+		statusBar.Text = "Select a destination Folder, Player, or Service first!"
+		return
+	end
+	if selectedInstance == clipboardSourceInst or selectedInstance:IsDescendantOf(clipboardSourceInst) then
+		statusBar.Text = "Cannot paste an object inside itself!"
+		return
+	end
+
+	local cloneRecord = {
+		sourcePath = makePortablePath(clipboardSourceInst),
+		destParentPath = makePortablePath(selectedInstance),
+		newName = clipboardSourceInst.Name,
+	}
+	if applySingleClone(cloneRecord) then
+		table.insert(pendingClones, cloneRecord)
+		expandedNodes[selectedInstance] = true
+		rebuildTree()
+		updateQueueLabel()
+	else
+		statusBar.Text = "Clone failed (object may not be Archivable)."
+	end
+end)
+
+-- Queue Property Edit
 btnQueueEdit.MouseButton1Click:Connect(function()
 	if not selectedInstance or selectedInstance == game then
 		statusBar.Text = "Select an object in the tree first!"
@@ -543,7 +693,7 @@ btnQueueEdit.MouseButton1Click:Connect(function()
 	local prop = string.gsub(propNameBox.Text, "^%s*(.-)%s*$", "%1")
 	local rawVal = propValBox.Text
 	if prop == "" then
-		statusBar.Text = "Enter a property name (e.g. Text, Value, Visible)!"
+		statusBar.Text = "Enter a property name (e.g. Value, Text, Visible)!"
 		return
 	end
 
@@ -565,9 +715,38 @@ btnQueueEdit.MouseButton1Click:Connect(function()
 	updateQueueLabel()
 end)
 
+-- Queue Attribute Edit / Addition
+btnQueueAttr.MouseButton1Click:Connect(function()
+	if not selectedInstance or selectedInstance == game then
+		statusBar.Text = "Select an object in the tree first!"
+		return
+	end
+	local attrName = string.gsub(attrNameBox.Text, "^%s*(.-)%s*$", "%1")
+	local rawVal = attrValBox.Text
+	if attrName == "" then
+		statusBar.Text = "Enter an attribute name first!"
+		return
+	end
+
+	local existing = selectedInstance:GetAttribute(attrName)
+	local valType = (existing ~= nil) and typeof(existing) or select(2, autoDetectAttributeValue(rawVal))
+
+	local attrRecord = {
+		path = makePortablePath(selectedInstance),
+		name = attrName,
+		valType = valType,
+		val = rawVal,
+	}
+	table.insert(pendingAttrs, attrRecord)
+	applySingleAttr(attrRecord)
+	inspectInstance(selectedInstance)
+	updateQueueLabel()
+end)
+
+-- Queue New Instance Creation
 btnQueueAdd.MouseButton1Click:Connect(function()
 	if not selectedInstance or selectedInstance == game then
-		statusBar.Text = "Select a parent Folder/Gui/Service first!"
+		statusBar.Text = "Select a parent Folder/Player/Service first!"
 		return
 	end
 	local cls = addClasses[addClassIdx]
@@ -587,7 +766,9 @@ end)
 
 btnClearPatches.MouseButton1Click:Connect(function()
 	table.clear(pendingEdits)
+	table.clear(pendingAttrs)
 	table.clear(pendingCreates)
+	table.clear(pendingClones)
 	if delfile and isfile and isfile(PATCH_FILE) then
 		pcall(function() delfile(PATCH_FILE) end)
 	end
@@ -606,7 +787,12 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 		return
 	end
 
-	writefile(PATCH_FILE, HttpService:JSONEncode({ edits = pendingEdits, creates = pendingCreates }))
+	writefile(PATCH_FILE, HttpService:JSONEncode({
+		edits = pendingEdits,
+		attrs = pendingAttrs,
+		creates = pendingCreates,
+		clones = pendingClones,
+	}))
 
 	local bootstrapCode = string.format([[
 		local HttpService = game:GetService("HttpService")
@@ -623,7 +809,8 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 				if i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
 					curr = Players.LocalPlayer
 				else
-					curr = curr:FindFirstChild(seg)
+					local okF, f = pcall(function() return curr:FindFirstChild(seg) end)
+					curr = okF and f or nil
 				end
 				if not curr then return nil end
 			end
@@ -646,6 +833,7 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 			return raw
 		end
 
+		local doneClones = {}
 		local function applyAll()
 			for _, cr in ipairs(data.creates or {}) do
 				local p = resolve(cr.parentPath)
@@ -656,6 +844,29 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 						if inst:IsA("BasePart") then inst.Anchored = true; inst.Size = Vector3.new(4, 1, 4) end
 						inst.Parent = p
 					end)
+				end
+			end
+			for idx, cl in ipairs(data.clones or {}) do
+				if not doneClones[idx] then
+					local src = resolve(cl.sourcePath)
+					local dst = resolve(cl.destParentPath)
+					if src and dst then
+						local okC = pcall(function()
+							src.Archivable = true
+							local copy = src:Clone()
+							if copy then
+								copy.Name = cl.newName or src.Name
+								copy.Parent = dst
+								doneClones[idx] = true
+							end
+						end)
+					end
+				end
+			end
+			for _, at in ipairs(data.attrs or {}) do
+				local obj = resolve(at.path)
+				if obj then
+					pcall(function() obj:SetAttribute(at.name, parseVal(at.val, at.valType)) end)
 				end
 			end
 			for _, ed in ipairs(data.edits or {}) do
@@ -669,7 +880,7 @@ btnMakeChangesRejoin.MouseButton1Click:Connect(function()
 		applyAll()
 		game.DescendantAdded:Connect(applyAll)
 		task.spawn(function()
-			for _ = 1, 40 do applyAll(); task.wait(0.15) end
+			for _ = 1, 45 do applyAll(); task.wait(0.15) end
 		end)
 	]], PATCH_FILE)
 
@@ -693,12 +904,6 @@ btnCopyPath.MouseButton1Click:Connect(function()
 	end
 end)
 btnViewSrc.MouseButton1Click:Connect(decompileSelected)
-btnCopyOut.MouseButton1Click:Connect(function()
-	if setclipboard and outputBox.Text ~= "" then
-		setclipboard(outputBox.Text)
-		statusBar.Text = "Copied output to clipboard!"
-	end
-end)
 btnDeleteObj.MouseButton1Click:Connect(function()
 	if selectedInstance and selectedInstance.Parent and selectedInstance ~= game then
 		local n = selectedInstance.Name
