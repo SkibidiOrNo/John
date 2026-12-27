@@ -1,0 +1,723 @@
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
+local StarterGui = game:GetService("StarterGui")
+local StarterPack = game:GetService("StarterPack")
+local StarterPlayer = game:GetService("StarterPlayer")
+local Teams = game:GetService("Teams")
+local SoundService = game:GetService("SoundService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local oldGui = playerGui:FindFirstChild("MiniDexRejoinGui")
+if oldGui then oldGui:Destroy() end
+
+local PATCH_FOLDER = "MiniDex_RejoinPatches"
+if isfolder and makefolder and not isfolder(PATCH_FOLDER) then
+	pcall(function() makefolder(PATCH_FOLDER) end)
+end
+
+local PATCH_FILE = PATCH_FOLDER .. "/" .. tostring(game.PlaceId) .. ".json"
+local pendingEdits = {}   -- { { path = "Players.Name.PlayerGui...", prop = "Text", valType = "string", val = "..." } }
+local pendingCreates = {} -- { { parentPath = "...", className = "Folder", name = "NewItem" } }
+
+-- Resolve path like "Players.LocalPlayer.PlayerGui.ScreenGui.Frame"
+local function resolvePath(fullPath)
+	local segs = string.split(fullPath, ".")
+	local curr = game
+	for i, seg in ipairs(segs) do
+		if i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
+			curr = player
+		else
+			curr = curr:FindFirstChild(seg)
+		end
+		if not curr then return nil end
+	end
+	return curr
+end
+
+local function makePortablePath(inst)
+	if inst == player then
+		return "Players.__LOCALPLAYER__"
+	end
+	if inst:IsDescendantOf(player) then
+		local full = inst:GetFullName()
+		local prefix = "Players." .. player.Name
+		if string.sub(full, 1, #prefix) == prefix then
+			return "Players.__LOCALPLAYER__" .. string.sub(full, #prefix + 1)
+		end
+	end
+	return inst:GetFullName()
+end
+
+local function parseTypedValue(rawStr, valType)
+	if valType == "boolean" then
+		return (string.lower(rawStr) == "true" or rawStr == "1")
+	elseif valType == "number" then
+		return tonumber(rawStr) or 0
+	elseif valType == "Vector3" then
+		local x, y, z = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
+		return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
+	elseif valType == "Color3" then
+		local r, g, b = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
+		return Color3.fromRGB(tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255)
+	elseif valType == "UDim2" then
+		local xs, xo, ys, yo = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
+		return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
+	end
+	return rawStr
+end
+
+local function applySinglePatch(edit)
+	local obj = resolvePath(edit.path)
+	if not obj then return false end
+	local val = parseTypedValue(edit.val, edit.valType)
+	local ok = pcall(function()
+		obj[edit.prop] = val
+	end)
+	return ok
+end
+
+local function applySingleCreate(item)
+	local parentObj = resolvePath(item.parentPath)
+	if not parentObj then return false end
+	if parentObj:FindFirstChild(item.name) then return true end
+	local ok, created = pcall(function()
+		local inst = Instance.new(item.className)
+		inst.Name = item.name
+		if inst:IsA("BasePart") then
+			inst.Anchored = true
+			inst.Size = Vector3.new(4, 1, 4)
+		end
+		inst.Parent = parentObj
+		return inst
+	end)
+	return ok and created ~= nil
+end
+
+-- Auto-apply any saved rejoin patches immediately on startup
+if isfile and readfile and isfile(PATCH_FILE) then
+	local okDec, saved = pcall(function()
+		return HttpService:JSONDecode(readfile(PATCH_FILE))
+	end)
+	if okDec and type(saved) == "table" then
+		pendingEdits = saved.edits or {}
+		pendingCreates = saved.creates or {}
+		task.spawn(function()
+			-- Retry rapidly during initial game load so GUIs and replicated instances catch edits early
+			for _ = 1, 25 do
+				for _, cr in ipairs(pendingCreates) do applySingleCreate(cr) end
+				for _, ed in ipairs(pendingEdits) do applySinglePatch(ed) end
+				task.wait(0.2)
+			end
+		end)
+	end
+end
+
+-- Build Clean Draggable UI (Same Sleek Mini Dex Layout)
+local gui = Instance.new("ScreenGui")
+gui.Name = "MiniDexRejoinGui"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = playerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 650, 0, 445)
+frame.Position = UDim2.new(0.5, -325, 0.5, -222)
+frame.BackgroundColor3 = Color3.fromRGB(20, 24, 32)
+frame.BackgroundTransparency = 0.04
+frame.Active = true
+frame.Draggable = true
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+local stroke = Instance.new("UIStroke", frame)
+stroke.Thickness = 2
+stroke.Color = Color3.fromRGB(55, 65, 85)
+
+local title = Instance.new("TextLabel", frame)
+title.Size = UDim2.new(1, -180, 0, 30)
+title.Position = UDim2.new(0, 12, 0, 4)
+title.BackgroundTransparency = 1
+title.Text = "MINI DEX EXPLORER + REJOIN PATCHER"
+title.TextColor3 = Color3.fromRGB(120, 225, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local btnRefresh = Instance.new("TextButton", frame)
+btnRefresh.Size = UDim2.new(0, 56, 0, 24)
+btnRefresh.Position = UDim2.new(1, -152, 0, 7)
+btnRefresh.BackgroundColor3 = Color3.fromRGB(55, 135, 205)
+btnRefresh.Text = "Refresh"
+btnRefresh.TextColor3 = Color3.new(1, 1, 1)
+btnRefresh.Font = Enum.Font.GothamBold
+btnRefresh.TextSize = 11
+Instance.new("UICorner", btnRefresh).CornerRadius = UDim.new(0, 6)
+
+local btnClearPatches = Instance.new("TextButton", frame)
+btnClearPatches.Size = UDim2.new(0, 56, 0, 24)
+btnClearPatches.Position = UDim2.new(1, -92, 0, 7)
+btnClearPatches.BackgroundColor3 = Color3.fromRGB(205, 115, 45)
+btnClearPatches.Text = "Wipe Q"
+btnClearPatches.TextColor3 = Color3.new(1, 1, 1)
+btnClearPatches.Font = Enum.Font.GothamBold
+btnClearPatches.TextSize = 11
+Instance.new("UICorner", btnClearPatches).CornerRadius = UDim.new(0, 6)
+
+local btnClose = Instance.new("TextButton", frame)
+btnClose.Size = UDim2.new(0, 26, 0, 24)
+btnClose.Position = UDim2.new(1, -32, 0, 7)
+btnClose.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+btnClose.Text = "X"
+btnClose.TextColor3 = Color3.new(1, 1, 1)
+btnClose.Font = Enum.Font.GothamBold
+btnClose.TextSize = 12
+Instance.new("UICorner", btnClose).CornerRadius = UDim.new(0, 6)
+btnClose.MouseButton1Click:Connect(function() gui:Destroy() end)
+-- Left Panel: Search + Full Hierarchy Tree (Including PlayerGui & Backpack)
+local searchBox = Instance.new("TextBox", frame)
+searchBox.Size = UDim2.new(0, 255, 0, 28)
+searchBox.Position = UDim2.new(0, 10, 0, 38)
+searchBox.BackgroundColor3 = Color3.fromRGB(32, 38, 48)
+searchBox.Text = ""
+searchBox.PlaceholderText = "Search GUI, Script, Folder, Part..."
+searchBox.TextColor3 = Color3.new(1, 1, 1)
+searchBox.Font = Enum.Font.Code
+searchBox.TextSize = 11
+searchBox.ClearTextOnFocus = false
+Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 6)
+
+local treeScroll = Instance.new("ScrollingFrame", frame)
+treeScroll.Size = UDim2.new(0, 255, 1, -104)
+treeScroll.Position = UDim2.new(0, 10, 0, 72)
+treeScroll.BackgroundColor3 = Color3.fromRGB(27, 32, 42)
+treeScroll.ScrollBarThickness = 5
+treeScroll.BorderSizePixel = 0
+Instance.new("UICorner", treeScroll).CornerRadius = UDim.new(0, 8)
+
+-- Right Panel: Inspector, Script Decompiler, Property Editor & Instance Creator
+local rightPanel = Instance.new("Frame", frame)
+rightPanel.Size = UDim2.new(1, -285, 1, -70)
+rightPanel.Position = UDim2.new(0, 275, 0, 38)
+rightPanel.BackgroundColor3 = Color3.fromRGB(27, 32, 42)
+rightPanel.BorderSizePixel = 0
+Instance.new("UICorner", rightPanel).CornerRadius = UDim.new(0, 8)
+
+local selectedHeader = Instance.new("TextLabel", rightPanel)
+selectedHeader.Size = UDim2.new(1, -16, 0, 22)
+selectedHeader.Position = UDim2.new(0, 8, 0, 5)
+selectedHeader.BackgroundTransparency = 1
+selectedHeader.Text = "Select an object on the left..."
+selectedHeader.TextColor3 = Color3.fromRGB(255, 220, 115)
+selectedHeader.Font = Enum.Font.GothamBold
+selectedHeader.TextSize = 12
+selectedHeader.TextXAlignment = Enum.TextXAlignment.Left
+selectedHeader.TextTruncate = Enum.TextTruncate.AtEnd
+
+local function makeBtn(txt, x, y, w, h, col)
+	local b = Instance.new("TextButton", rightPanel)
+	b.Size = UDim2.new(0, w, 0, h)
+	b.Position = UDim2.new(0, x, 0, y)
+	b.BackgroundColor3 = col
+	b.Text = txt
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	return b
+end
+
+-- Row 1: Standard Dex Actions
+local btnCopyPath  = makeBtn("Copy Path", 8, 30, 82, 24, Color3.fromRGB(65, 125, 205))
+local btnViewSrc   = makeBtn("Decompile", 94, 30, 82, 24, Color3.fromRGB(130, 85, 195))
+local btnCopyOut   = makeBtn("Copy Out", 180, 30, 82, 24, Color3.fromRGB(55, 135, 165))
+local btnDeleteObj = makeBtn("Delete", 266, 30, 88, 24, Color3.fromRGB(185, 55, 55))
+
+-- Row 2: Property Editor (Queue Edit for Rejoin + Apply Now)
+local propNameBox = Instance.new("TextBox", rightPanel)
+propNameBox.Size = UDim2.new(0, 115, 0, 24)
+propNameBox.Position = UDim2.new(0, 8, 0, 58)
+propNameBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+propNameBox.Text = ""
+propNameBox.PlaceholderText = "Property (e.g. Text)"
+propNameBox.TextColor3 = Color3.new(1, 1, 1)
+propNameBox.Font = Enum.Font.Code
+propNameBox.TextSize = 11
+Instance.new("UICorner", propNameBox).CornerRadius = UDim.new(0, 6)
+
+local propValBox = Instance.new("TextBox", rightPanel)
+propValBox.Size = UDim2.new(0, 150, 0, 24)
+propValBox.Position = UDim2.new(0, 127, 0, 58)
+propValBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+propValBox.Text = ""
+propValBox.PlaceholderText = "New Value..."
+propValBox.TextColor3 = Color3.new(1, 1, 1)
+propValBox.Font = Enum.Font.Code
+propValBox.TextSize = 11
+Instance.new("UICorner", propValBox).CornerRadius = UDim.new(0, 6)
+
+local btnQueueEdit = makeBtn("Queue Edit", 281, 58, 73, 24, Color3.fromRGB(45, 155, 95))
+
+-- Row 3: Add New Object Inside Selected Parent
+local addClassIdx = 1
+local addClasses = { "Folder", "StringValue", "NumberValue", "BoolValue", "Part" }
+local btnCycleClass = makeBtn("Add: Folder", 8, 86, 115, 24, Color3.fromRGB(70, 80, 100))
+btnCycleClass.MouseButton1Click:Connect(function()
+	addClassIdx = (addClassIdx % #addClasses) + 1
+	btnCycleClass.Text = "Add: " .. addClasses[addClassIdx]
+end)
+
+local addNameBox = Instance.new("TextBox", rightPanel)
+addNameBox.Size = UDim2.new(0, 150, 0, 24)
+addNameBox.Position = UDim2.new(0, 127, 0, 86)
+addNameBox.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+addNameBox.Text = "CustomItem"
+addNameBox.PlaceholderText = "New Object Name..."
+addNameBox.TextColor3 = Color3.new(1, 1, 1)
+addNameBox.Font = Enum.Font.Code
+addNameBox.TextSize = 11
+Instance.new("UICorner", addNameBox).CornerRadius = UDim.new(0, 6)
+
+local btnQueueAdd = makeBtn("Queue Add", 281, 86, 73, 24, Color3.fromRGB(55, 145, 215))
+
+-- Output / Script Viewer Box
+local outputScroll = Instance.new("ScrollingFrame", rightPanel)
+outputScroll.Size = UDim2.new(1, -16, 1, -122)
+outputScroll.Position = UDim2.new(0, 8, 0, 116)
+outputScroll.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+outputScroll.ScrollBarThickness = 6
+outputScroll.BorderSizePixel = 0
+Instance.new("UICorner", outputScroll).CornerRadius = UDim.new(0, 6)
+
+local outputBox = Instance.new("TextBox", outputScroll)
+outputBox.Size = UDim2.new(1, -10, 1, 0)
+outputBox.Position = UDim2.new(0, 5, 0, 4)
+outputBox.BackgroundTransparency = 1
+outputBox.Text = "Select any GUI, Script, Folder, or Part to inspect, edit, or add items.\nClick 'MAKE CHANGES & REJOIN' below to apply before game loads."
+outputBox.TextColor3 = Color3.fromRGB(220, 232, 245)
+outputBox.Font = Enum.Font.Code
+outputBox.TextSize = 11
+outputBox.TextXAlignment = Enum.TextXAlignment.Left
+outputBox.TextYAlignment = Enum.TextYAlignment.Top
+outputBox.MultiLine = true
+outputBox.TextWrapped = true
+outputBox.ClearTextOnFocus = false
+outputBox.TextEditable = false
+
+-- Bottom Bar: Status + "MAKE CHANGES & REJOIN" Button
+local statusBar = Instance.new("TextLabel", frame)
+statusBar.Size = UDim2.new(1, -215, 0, 24)
+statusBar.Position = UDim2.new(0, 10, 1, -28)
+statusBar.BackgroundTransparency = 1
+statusBar.Text = string.format("Queued: %d edits, %d adds", #pendingEdits, #pendingCreates)
+statusBar.TextColor3 = Color3.fromRGB(175, 225, 195)
+statusBar.Font = Enum.Font.Code
+statusBar.TextSize = 11
+statusBar.TextXAlignment = Enum.TextXAlignment.Left
+statusBar.TextTruncate = Enum.TextTruncate.AtEnd
+
+local btnMakeChangesRejoin = Instance.new("TextButton", frame)
+btnMakeChangesRejoin.Size = UDim2.new(0, 195, 0, 24)
+btnMakeChangesRejoin.Position = UDim2.new(1, -205, 1, -28)
+btnMakeChangesRejoin.BackgroundColor3 = Color3.fromRGB(45, 165, 105)
+btnMakeChangesRejoin.Text = "MAKE CHANGES & REJOIN"
+btnMakeChangesRejoin.TextColor3 = Color3.new(1, 1, 1)
+btnMakeChangesRejoin.Font = Enum.Font.GothamBold
+btnMakeChangesRejoin.TextSize = 11
+Instance.new("UICorner", btnMakeChangesRejoin).CornerRadius = UDim.new(0, 6)
+local expandedNodes = {
+	[playerGui] = true,
+	[StarterGui] = true,
+	[ReplicatedStorage] = true,
+	[workspace] = true,
+}
+local selectedInstance = nil
+local decompFn = decompile or (syn and syn.decompile)
+
+-- Includes PlayerGui, Backpack, PlayerScripts, StarterGui, ReplicatedFirst, ReplicatedStorage, etc.
+local rootContainers = {
+	playerGui,
+	player:FindFirstChild("Backpack"),
+	player:FindFirstChild("PlayerScripts"),
+	StarterGui,
+	StarterPack,
+	StarterPlayer,
+	ReplicatedFirst,
+	ReplicatedStorage,
+	workspace,
+	Lighting,
+	Teams,
+	SoundService,
+}
+
+local function setOutputText(str)
+	outputBox.Text = str
+	task.defer(function()
+		local bounds = outputBox.TextBounds
+		local h = math.max(outputScroll.AbsoluteSize.Y, bounds.Y + 24)
+		outputBox.Size = UDim2.new(1, -10, 0, h)
+		outputScroll.CanvasSize = UDim2.new(0, 0, 0, h + 10)
+		outputScroll.CanvasPosition = Vector2.zero
+	end)
+end
+
+local function updateQueueLabel()
+	statusBar.Text = string.format("Queued: %d edits, %d adds (Ready to Rejoin)", #pendingEdits, #pendingCreates)
+end
+
+local function inspectInstance(inst)
+	selectedInstance = inst
+	if not inst or (not inst.Parent and inst ~= game) then
+		selectedHeader.Text = "Object no longer exists."
+		return
+	end
+
+	selectedHeader.Text = string.format("%s [%s]", inst.Name, inst.ClassName)
+
+	local lines = {
+		"Name:      " .. inst.Name,
+		"ClassName: " .. inst.ClassName,
+		"FullName:  " .. inst:GetFullName(),
+		"Children:  " .. tostring(#inst:GetChildren()),
+		"\n--- PROPERTIES ---",
+	}
+
+	local propsToCheck = {
+		"Value", "Text", "Disabled", "Enabled", "Visible",
+		"Position", "Size", "CFrame", "Color", "BackgroundColor3", "TextColor3",
+		"Material", "Transparency", "BackgroundTransparency", "Anchored", "CanCollide",
+		"MeshId", "TextureId", "TextureID", "Texture", "Image",
+		"WalkSpeed", "JumpPower", "Health", "MaxHealth", "ClockTime", "Brightness",
+	}
+
+	local firstEditableProp, firstEditableVal
+	for _, prop in ipairs(propsToCheck) do
+		local ok, val = pcall(function() return inst[prop] end)
+		if ok and val ~= nil then
+			table.insert(lines, string.format("%-22s %s", prop .. ":", tostring(val)))
+			if not firstEditableProp and prop ~= "CFrame" then
+				firstEditableProp = prop
+				firstEditableVal = tostring(val)
+			end
+		end
+	end
+
+	if firstEditableProp then
+		propNameBox.Text = firstEditableProp
+		propValBox.Text = firstEditableVal
+	end
+
+	setOutputText(table.concat(lines, "\n"))
+end
+
+local function decompileSelected()
+	local inst = selectedInstance
+	if not inst then
+		setOutputText("Select a LocalScript or ModuleScript (inside PlayerGui, StarterGui, ReplicatedFirst, etc.) first.")
+		return
+	end
+	if not (inst:IsA("LocalScript") or inst:IsA("ModuleScript")) then
+		setOutputText("-- Cannot decompile " .. inst.ClassName .. " (only LocalScript / ModuleScript bytecode replicates to client).")
+		return
+	end
+	if not decompFn then
+		setOutputText("-- Your executor does not support decompile().")
+		return
+	end
+	setOutputText("-- Decompiling " .. inst:GetFullName() .. "...")
+	task.spawn(function()
+		local ok, src = pcall(decompFn, inst)
+		if ok and type(src) == "string" and src ~= "" then
+			setOutputText("-- Script: " .. inst:GetFullName() .. "\n\n" .. src)
+		else
+			setOutputText("-- Decompile returned empty or failed:\n-- " .. tostring(src))
+		end
+	end)
+end
+
+local function getClassBadgeColor(inst)
+	if inst:IsA("LocalScript") then return Color3.fromRGB(95, 185, 255)
+	elseif inst:IsA("ModuleScript") then return Color3.fromRGB(185, 130, 255)
+	elseif inst:IsA("Script") then return Color3.fromRGB(255, 135, 105)
+	elseif inst:IsA("LayerCollector") or inst:IsA("GuiObject") then return Color3.fromRGB(255, 185, 120)
+	elseif inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") then return Color3.fromRGB(255, 215, 85)
+	elseif inst:IsA("Folder") or inst:IsA("Model") then return Color3.fromRGB(145, 220, 145)
+	end
+	return Color3.fromRGB(205, 215, 230)
+end
+
+local function rebuildTree()
+	for _, ch in ipairs(treeScroll:GetChildren()) do
+		if ch:IsA("TextButton") then ch:Destroy() end
+	end
+
+	local query = string.lower(string.gsub(searchBox.Text, "^%s*(.-)%s*$", "%1"))
+	local y = 4
+	local rowCount = 0
+	local MAX_ROWS = 500
+
+	local function addRow(inst, depth)
+		if not inst or inst == gui or inst:IsDescendantOf(gui) then return end
+		if rowCount >= MAX_ROWS then return end
+		rowCount += 1
+
+		local children = inst:GetChildren()
+		local hasKids = (#children > 0)
+		local isOpen = expandedNodes[inst] == true
+
+		local row = Instance.new("TextButton", treeScroll)
+		row.Size = UDim2.new(1, -10, 0, 24)
+		row.Position = UDim2.new(0, 5, 0, y)
+		row.BackgroundColor3 = (selectedInstance == inst) and Color3.fromRGB(52, 74, 108) or Color3.fromRGB(34, 40, 52)
+		row.BorderSizePixel = 0
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.Font = Enum.Font.Code
+		row.TextSize = 11
+		row.TextColor3 = getClassBadgeColor(inst)
+		row.TextTruncate = Enum.TextTruncate.AtEnd
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+
+		local indent = string.rep("  ", depth)
+		local arrow = (query == "" and hasKids) and (isOpen and "[-] " or "[+] ") or "    "
+		local displayRoot = (inst == playerGui) and "PlayerGui (LocalPlayer)" or inst.Name
+		row.Text = string.format("%s%s%s (%s)", indent, arrow, displayRoot, inst.ClassName)
+
+		row.MouseButton1Click:Connect(function()
+			if query == "" and hasKids then
+				expandedNodes[inst] = not expandedNodes[inst]
+			end
+			inspectInstance(inst)
+			rebuildTree()
+		end)
+
+		y += 26
+		if query == "" and isOpen and hasKids then
+			for _, child in ipairs(children) do
+				addRow(child, depth + 1)
+				if rowCount >= MAX_ROWS then break end
+			end
+		end
+	end
+
+	if query ~= "" then
+		for _, srv in ipairs(rootContainers) do
+			if srv then
+				for _, desc in ipairs(srv:GetDescendants()) do
+					if desc ~= gui and not desc:IsDescendantOf(gui) then
+						if string.find(string.lower(desc.Name), query, 1, true)
+							or string.find(string.lower(desc.ClassName), query, 1, true) then
+							addRow(desc, 0)
+							if rowCount >= MAX_ROWS then break end
+						end
+					end
+				end
+			end
+			if rowCount >= MAX_ROWS then break end
+		end
+	else
+		for _, srv in ipairs(rootContainers) do
+			if srv then
+				addRow(srv, 0)
+			end
+		end
+	end
+
+	treeScroll.CanvasSize = UDim2.new(0, 0, 0, y + 8)
+end
+
+-- Queue a Property Edit (Applies live immediately + saves for Rejoin)
+btnQueueEdit.MouseButton1Click:Connect(function()
+	if not selectedInstance or selectedInstance == game then
+		statusBar.Text = "Select an object in the tree first!"
+		return
+	end
+	local prop = string.gsub(propNameBox.Text, "^%s*(.-)%s*$", "%1")
+	local rawVal = propValBox.Text
+	if prop == "" then
+		statusBar.Text = "Enter a property name (e.g. Text, Value, Visible)!"
+		return
+	end
+
+	local ok, currentVal = pcall(function() return selectedInstance[prop] end)
+	if not ok then
+		statusBar.Text = "Invalid property '" .. prop .. "' for " .. selectedInstance.ClassName
+		return
+	end
+
+	local editRecord = {
+		path = makePortablePath(selectedInstance),
+		prop = prop,
+		valType = typeof(currentVal),
+		val = rawVal,
+	}
+	table.insert(pendingEdits, editRecord)
+	applySinglePatch(editRecord)
+	inspectInstance(selectedInstance)
+	updateQueueLabel()
+end)
+
+-- Queue a New Object Addition inside Selected Parent
+btnQueueAdd.MouseButton1Click:Connect(function()
+	if not selectedInstance or selectedInstance == game then
+		statusBar.Text = "Select a parent Folder/Gui/Service first!"
+		return
+	end
+	local cls = addClasses[addClassIdx]
+	local objName = string.gsub(addNameBox.Text ~= "" and addNameBox.Text or "CustomItem", "^%s*(.-)%s*$", "%1")
+
+	local createRecord = {
+		parentPath = makePortablePath(selectedInstance),
+		className = cls,
+		name = objName,
+	}
+	table.insert(pendingCreates, createRecord)
+	applySingleCreate(createRecord)
+	expandedNodes[selectedInstance] = true
+	rebuildTree()
+	updateQueueLabel()
+end)
+
+btnClearPatches.MouseButton1Click:Connect(function()
+	table.clear(pendingEdits)
+	table.clear(pendingCreates)
+	if delfile and isfile and isfile(PATCH_FILE) then
+		pcall(function() delfile(PATCH_FILE) end)
+	end
+	updateQueueLabel()
+end)
+
+-- Save Patches & Queue Early-Execution Bootstrapper via queue_on_teleport, then Rejoin
+btnMakeChangesRejoin.MouseButton1Click:Connect(function()
+	if not writefile then
+		statusBar.Text = "Executor lacks writefile() for rejoin persistence!"
+		return
+	end
+
+	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+	if not qot then
+		statusBar.Text = "Executor lacks queue_on_teleport()!"
+		return
+	end
+
+	local json = HttpService:JSONEncode({
+		edits = pendingEdits,
+		creates = pendingCreates,
+	})
+	writefile(PATCH_FILE, json)
+
+	-- Early-execution payload queued before the game finishes loading on rejoin
+	local bootstrapCode = string.format([[
+		local HttpService = game:GetService("HttpService")
+		local Players = game:GetService("Players")
+		local patchFile = %q
+		if not (isfile and readfile and isfile(patchFile)) then return end
+		local ok, data = pcall(function() return HttpService:JSONDecode(readfile(patchFile)) end)
+		if not ok or type(data) ~= "table" then return end
+
+		local function resolve(fullPath)
+			local segs = string.split(fullPath, ".")
+			local curr = game
+			for i, seg in ipairs(segs) do
+				if i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
+					curr = Players.LocalPlayer or Players:WaitForChild(Players.LocalPlayer and Players.LocalPlayer.Name or "", 5)
+				else
+					curr = curr:FindFirstChild(seg)
+				end
+				if not curr then return nil end
+			end
+			return curr
+		end
+
+		local function parseVal(raw, t)
+			if t == "boolean" then return (string.lower(raw) == "true" or raw == "1")
+			elseif t == "number" then return tonumber(raw) or 0
+			elseif t == "Vector3" then
+				local x, y, z = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
+				return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
+			elseif t == "Color3" then
+				local r, g, b = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
+				return Color3.fromRGB(tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255)
+			elseif t == "UDim2" then
+				local xs, xo, ys, yo = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
+				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
+			end
+			return raw
+		end
+
+		local function applyAll()
+			for _, cr in ipairs(data.creates or {}) do
+				local p = resolve(cr.parentPath)
+				if p and not p:FindFirstChild(cr.name) then
+					pcall(function()
+						local inst = Instance.new(cr.className)
+						inst.Name = cr.name
+						if inst:IsA("BasePart") then inst.Anchored = true; inst.Size = Vector3.new(4, 1, 4) end
+						inst.Parent = p
+					end)
+				end
+			end
+			for _, ed in ipairs(data.edits or {}) do
+				local obj = resolve(ed.path)
+				if obj then
+					pcall(function() obj[ed.prop] = parseVal(ed.val, ed.valType) end)
+				end
+			end
+		end
+
+		-- Run immediately before game finishes loading, then keep enforcing as GUIs/maps replicate
+		applyAll()
+		game.DescendantAdded:Connect(function()
+			applyAll()
+		end)
+		task.spawn(function()
+			for _ = 1, 40 do
+				applyAll()
+				task.wait(0.15)
+			end
+		end)
+	]], PATCH_FILE)
+
+	qot(bootstrapCode)
+	statusBar.Text = "Saved patches & queued pre-load script! Rejoining..."
+	task.wait(0.25)
+
+	if #Players:GetPlayers() <= 1 then
+		Players.LocalPlayer:Kick("\nRejoining with Mini Dex patches...")
+		task.wait(0.5)
+		TeleportService:Teleport(game.PlaceId, player)
+	else
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+	end
+end)
+
+btnRefresh.MouseButton1Click:Connect(rebuildTree)
+searchBox:GetPropertyChangedSignal("Text"):Connect(rebuildTree)
+btnCopyPath.MouseButton1Click:Connect(function()
+	if selectedInstance and setclipboard then
+		setclipboard("game." .. selectedInstance:GetFullName())
+		statusBar.Text = "Copied path to clipboard!"
+	end
+end)
+btnViewSrc.MouseButton1Click:Connect(decompileSelected)
+btnCopyOut.MouseButton1Click:Connect(function()
+	if setclipboard and outputBox.Text ~= "" then
+		setclipboard(outputBox.Text)
+		statusBar.Text = "Copied output to clipboard!"
+	end
+end)
+btnDeleteObj.MouseButton1Click:Connect(function()
+	if selectedInstance and selectedInstance.Parent and selectedInstance ~= game then
+		local n = selectedInstance.Name
+		pcall(function() selectedInstance:Destroy() end)
+		selectedInstance = nil
+		setOutputText("")
+		statusBar.Text = "Deleted locally: " .. n
+		rebuildTree()
+	end
+end)
+
+rebuildTree()
