@@ -117,57 +117,6 @@ local function formatValueForDisplay(val)
 	return tostring(val)
 end
 
-local function applySinglePatch(edit)
-	local obj = resolvePath(edit.path)
-	if not obj then return false end
-	local enumRef = nil
-	if edit.valType == "EnumItem" then
-		pcall(function() enumRef = obj[edit.prop].EnumType end)
-	end
-	local val = parseTypedValue(edit.val, edit.valType, enumRef)
-	return pcall(function() obj[edit.prop] = val end)
-end
-
-local function applySingleAttr(attr)
-	local obj = resolvePath(attr.path)
-	if not obj then return false end
-	local val = parseTypedValue(attr.val, attr.valType)
-	return pcall(function() obj:SetAttribute(attr.name, val) end)
-end
-
-local function applySingleCreate(item)
-	local parentObj = resolvePath(item.parentPath)
-	if not parentObj then return false end
-	if parentObj:FindFirstChild(item.name) then return true end
-	local ok, created = pcall(function()
-		local inst = Instance.new(item.className)
-		inst.Name = item.name
-		if inst:IsA("BasePart") then
-			inst.Anchored = true
-			inst.Size = Vector3.new(4, 1, 4)
-		end
-		inst.Parent = parentObj
-		return inst
-	end)
-	return ok and created ~= nil
-end
-
-local function applySingleClone(cl)
-	local srcObj = resolvePath(cl.sourcePath)
-	local dstParent = resolvePath(cl.destParentPath)
-	if not (srcObj and dstParent) then return false end
-	local ok, cloned = pcall(function()
-		srcObj.Archivable = true
-		local copy = srcObj:Clone()
-		if copy then
-			copy.Name = cl.newName or srcObj.Name
-			copy.Parent = dstParent
-		end
-		return copy
-	end)
-	return ok and cloned ~= nil
-end
-
 if isfile and readfile then
 	pcall(function()
 		if isfile(PATCH_FILE) then
@@ -270,10 +219,10 @@ local function makeTopAction(txt, x, col)
 end
 
 local topAddBtn   = makeTopAction("+", -112, Color3.fromRGB(255, 215, 75))
-local topCloneBtn = makeTopAction("❐", -90, Color3.fromRGB(130, 215, 255))
-local topPasteBtn = makeTopAction("📋", -68, Color3.fromRGB(145, 235, 165))
-local topRefBtn   = makeTopAction("↻", -46, Color3.fromRGB(210, 210, 210))
-local topCloseBtn = makeTopAction("✕", -24, Color3.fromRGB(235, 85, 85))
+local topCloneBtn = makeTopAction("C", -90, Color3.fromRGB(130, 215, 255))
+local topPasteBtn = makeTopAction("P", -68, Color3.fromRGB(145, 235, 165))
+local topRefBtn   = makeTopAction("R", -46, Color3.fromRGB(210, 210, 210))
+local topCloseBtn = makeTopAction("X", -24, Color3.fromRGB(235, 85, 85))
 topCloseBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
 
 local filterWorkspaceBox = Instance.new("TextBox", mainPanel)
@@ -440,7 +389,7 @@ local scriptClose = Instance.new("TextButton", scriptBar)
 scriptClose.Size = UDim2.new(0, 22, 0, 22)
 scriptClose.Position = UDim2.new(1, -24, 0, 1)
 scriptClose.BackgroundTransparency = 1
-scriptClose.Text = "✕"
+scriptClose.Text = "X"
 scriptClose.TextColor3 = Color3.new(1, 1, 1)
 scriptClose.Font = Enum.Font.GothamBold
 scriptClose.TextSize = 12
@@ -510,18 +459,18 @@ local function getAllGameServices()
 end
 
 local function getIconTag(inst)
-	if inst:IsA("Player") then return "👤", Color3.fromRGB(255, 220, 95)
-	elseif inst:IsA("Folder") then return "📁", Color3.fromRGB(240, 200, 95)
-	elseif inst:IsA("Model") then return "🧊", Color3.fromRGB(115, 185, 255)
-	elseif inst:IsA("LocalScript") then return "📜", Color3.fromRGB(95, 185, 255)
-	elseif inst:IsA("ModuleScript") then return "📘", Color3.fromRGB(185, 140, 255)
-	elseif inst:IsA("Script") then return "📄", Color3.fromRGB(255, 130, 105)
-	elseif inst:IsA("ValueBase") then return "🔢", Color3.fromRGB(110, 230, 165)
-	elseif inst:IsA("LayerCollector") or inst:IsA("GuiObject") then return "🖼", Color3.fromRGB(255, 175, 110)
-	elseif inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") then return "⚡", Color3.fromRGB(255, 210, 80)
-	elseif inst:IsA("BasePart") then return "▪", Color3.fromRGB(180, 195, 215)
+	if inst:IsA("Player") then return "[P]", Color3.fromRGB(255, 220, 95)
+	elseif inst:IsA("Folder") then return "[F]", Color3.fromRGB(240, 200, 95)
+	elseif inst:IsA("Model") then return "[M]", Color3.fromRGB(115, 185, 255)
+	elseif inst:IsA("LocalScript") then return "[LS]", Color3.fromRGB(95, 185, 255)
+	elseif inst:IsA("ModuleScript") then return "[MS]", Color3.fromRGB(185, 140, 255)
+	elseif inst:IsA("Script") then return "[S]", Color3.fromRGB(255, 130, 105)
+	elseif inst:IsA("ValueBase") then return "[V]", Color3.fromRGB(110, 230, 165)
+	elseif inst:IsA("LayerCollector") or inst:IsA("GuiObject") then return "[UI]", Color3.fromRGB(255, 175, 110)
+	elseif inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") then return "[RE]", Color3.fromRGB(255, 210, 80)
+	elseif inst:IsA("BasePart") then return "[B]", Color3.fromRGB(180, 195, 215)
 	end
-	return "▫", Color3.fromRGB(175, 185, 200)
+	return "[*]", Color3.fromRGB(175, 185, 200)
 end
 
 local ALL_INSPECTABLE_PROPS = {
@@ -591,7 +540,7 @@ local function renderPropertiesGrid(inst)
 		checkBtn.BackgroundColor3 = currentBool and Color3.fromRGB(28, 132, 235) or Color3.fromRGB(58, 58, 58)
 		checkBtn.BorderSizePixel = 1
 		checkBtn.BorderColor3 = Color3.fromRGB(22, 22, 22)
-		checkBtn.Text = currentBool and "✓" or ""
+		checkBtn.Text = currentBool and "X" or ""
 		checkBtn.TextColor3 = Color3.new(1, 1, 1)
 		checkBtn.Font = Enum.Font.GothamBold
 		checkBtn.TextSize = 11
@@ -600,7 +549,7 @@ local function renderPropertiesGrid(inst)
 			checkBtn.MouseButton1Click:Connect(function()
 				currentBool = not currentBool
 				checkBtn.BackgroundColor3 = currentBool and Color3.fromRGB(28, 132, 235) or Color3.fromRGB(58, 58, 58)
-				checkBtn.Text = currentBool and "✓" or ""
+				checkBtn.Text = currentBool and "X" or ""
 				onToggle(currentBool)
 			end)
 		end
@@ -763,17 +712,17 @@ local function rebuildExplorerTree()
 
 		local iconTag, iconCol = getIconTag(inst)
 		local iconLbl = Instance.new("TextLabel", row)
-		iconLbl.Size = UDim2.new(0, 18, 1, 0)
+		iconLbl.Size = UDim2.new(0, 22, 1, 0)
 		iconLbl.Position = UDim2.new(0, indentPx + 14, 0, 0)
 		iconLbl.BackgroundTransparency = 1
 		iconLbl.Text = iconTag
 		iconLbl.TextColor3 = iconCol
-		iconLbl.Font = Enum.Font.SourceSans
-		iconLbl.TextSize = 12
+		iconLbl.Font = Enum.Font.SourceSansBold
+		iconLbl.TextSize = 11
 
 		local nameLbl = Instance.new("TextLabel", row)
-		nameLbl.Size = UDim2.new(1, -(indentPx + 36), 1, 0)
-		nameLbl.Position = UDim2.new(0, indentPx + 33, 0, 0)
+		nameLbl.Size = UDim2.new(1, -(indentPx + 40), 1, 0)
+		nameLbl.Position = UDim2.new(0, indentPx + 37, 0, 0)
 		nameLbl.BackgroundTransparency = 1
 		nameLbl.Text = inst.Name
 		nameLbl.TextColor3 = Color3.fromRGB(240, 240, 240)
@@ -951,10 +900,10 @@ btnRejoin.MouseButton1Click:Connect(function()
 		clones = pendingClones,
 	}))
 
-	local bootstrapCode = string.format([[
+	local headerLine = 'local patchFile = "' .. PATCH_FILE .. '"\n'
+	local bodyCode = [=[
 		local HttpService = game:GetService("HttpService")
 		local Players = game:GetService("Players")
-		local patchFile = %q
 
 		if not (isfile and readfile and isfile(patchFile)) then return end
 		local ok, data = pcall(function() return HttpService:JSONDecode(readfile(patchFile)) end)
@@ -979,18 +928,18 @@ btnRejoin.MouseButton1Click:Connect(function()
 			if t == "boolean" then return (string.lower(raw) == "true" or raw == "1")
 			elseif t == "number" then return tonumber(raw) or 0
 			elseif t == "Vector3" then
-				local x, y, z = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
+				local x, y, z = string.match(raw, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 				return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
 			elseif t == "Color3" then
-				local r, g, b = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
+				local r, g, b = string.match(raw, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 				r, g, b = tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255
-				if r <= 1 and g <= 1 and b <= 1 and string.find(raw, "%%.") then return Color3.new(r, g, b) end
+				if r <= 1 and g <= 1 and b <= 1 and string.find(raw, "%.") then return Color3.new(r, g, b) end
 				return Color3.fromRGB(r, g, b)
 			elseif t == "UDim2" then
-				local xs, xo, ys, yo = string.match(raw, "([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)%%s*,%%s*([%%-%%d%%.]+)")
+				local xs, xo, ys, yo = string.match(raw, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
 			elseif t == "EnumItem" and enumRef then
-				local itemName = string.match(raw, "([^%%.]+)$") or raw
+				local itemName = string.match(raw, "([^%.]+)$") or raw
 				local okE, eItem = pcall(function() return enumRef[itemName] end)
 				if okE and eItem then return eItem end
 			end
@@ -1095,9 +1044,9 @@ btnRejoin.MouseButton1Click:Connect(function()
 		task.spawn(function()
 			for _ = 1, 50 do syncTargets(); task.wait(0.15) end
 		end)
-	]], PATCH_FILE)
+	]=]
 
-	qot(bootstrapCode)
+	qot(headerLine .. bodyCode)
 	statusLbl.Text = "Queued hook! Rejoining..."
 	task.wait(0.25)
 
