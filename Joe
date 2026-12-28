@@ -51,6 +51,8 @@ local pendingClones = {}
 local pendingScripts = {}
 local clipboardSourceInst = nil
 local viewingScriptInst = nil
+local remoteSpyEnabled = false
+local capturedRemoteLogs = {}
 
 local function makePortablePath(inst)
 	if not inst then return "" end
@@ -111,6 +113,42 @@ local function formatValueForDisplay(val)
 	return tostring(val)
 end
 
+local function serializeLuaArg(v, depth)
+	depth = depth or 0
+	if depth > 2 then return "{...}" end
+	local t = typeof(v)
+	if t == "string" then return string.format("%q", v)
+	elseif t == "number" or t == "boolean" or t == "nil" then return tostring(v)
+	elseif t == "Instance" then return "game." .. v:GetFullName()
+	elseif t == "Vector3" then return string.format("Vector3.new(%s, %s, %s)", v.X, v.Y, v.Z)
+	elseif t == "CFrame" then return string.format("CFrame.new(%s)", table.concat({ v:GetComponents() }, ", "))
+	elseif t == "Color3" then return string.format("Color3.fromRGB(%d, %d, %d)", math.floor(v.R * 255), math.floor(v.G * 255), math.floor(v.B * 255))
+	elseif t == "EnumItem" then return tostring(v)
+	elseif t == "table" then
+		local parts = {}
+		local count = 0
+		for k, val in pairs(v) do
+			count += 1
+			if count > 8 then parts[#parts + 1] = "..."; break end
+			local keyStr = (type(k) == "string" and string.match(k, "^[%a_][%w_]*$")) and (k .. " = ") or ("[" .. serializeLuaArg(k, depth + 1) .. "] = ")
+			parts[#parts + 1] = keyStr .. serializeLuaArg(val, depth + 1)
+		end
+		return "{" .. table.concat(parts, ", ") .. "}"
+	end
+	return tostring(v)
+end
+
+local function parseCustomArgs(argText)
+	local trimmed = string.gsub(tostring(argText or ""), "^%s*(.-)%s*$", "%1")
+	if trimmed == "" then return true, {} end
+	local fn, err = loadstring("return " .. trimmed)
+	if not fn then return false, err end
+	local packed = { pcall(fn) }
+	if not packed[1] then return false, packed[2] end
+	table.remove(packed, 1)
+	return true, packed
+end
+
 if isfile and readfile then
 	pcall(function()
 		if isfile(PATCH_FILE) then
@@ -141,7 +179,7 @@ rootHolder.Draggable = true
 rootHolder.Parent = gui
 
 local sidebar = Instance.new("Frame", rootHolder)
-sidebar.Size = UDim2.new(0, 34, 0, 250)
+sidebar.Size = UDim2.new(0, 34, 0, 280)
 sidebar.BackgroundColor3 = Color3.fromRGB(32, 38, 46)
 sidebar.BorderSizePixel = 1
 sidebar.BorderColor3 = Color3.fromRGB(22, 26, 32)
@@ -174,9 +212,9 @@ local sideAddBtn    = makeSideIcon("+", 58, Color3.fromRGB(115, 230, 145))
 local sideCloneBtn  = makeSideIcon("C", 88, Color3.fromRGB(255, 215, 95))
 local sidePasteBtn  = makeSideIcon("P", 118, Color3.fromRGB(130, 225, 215))
 local sideScriptBtn = makeSideIcon("S", 148, Color3.fromRGB(190, 145, 255))
-local sideDelBtn    = makeSideIcon("D", 178, Color3.fromRGB(245, 110, 110))
-local sideHideBtn   = makeSideIcon(">", 214, Color3.fromRGB(200, 200, 200))
-
+local sideSpyBtn    = makeSideIcon("R", 178, Color3.fromRGB(255, 175, 75))
+local sideDelBtn    = makeSideIcon("D", 208, Color3.fromRGB(245, 110, 110))
+local sideHideBtn   = makeSideIcon(">", 244, Color3.fromRGB(200, 200, 200))
 local mainPanel = Instance.new("Frame", rootHolder)
 mainPanel.Size = UDim2.new(1, -34, 1, 0)
 mainPanel.Position = UDim2.new(0, 34, 0, 0)
@@ -207,6 +245,8 @@ local topAddBtn   = makeTopBtn("+ Add", 6, 48)
 local topCloneBtn = makeTopBtn("Clone", 58, 52)
 local topPasteBtn = makeTopBtn("Paste", 114, 52)
 local topRefBtn   = makeTopBtn("Refresh", 170, 62)
+local topSpyBtn   = makeTopBtn("Spy: OFF", 236, 68)
+
 local filterWorkspaceBox = Instance.new("TextBox", mainPanel)
 filterWorkspaceBox.Size = UDim2.new(1, -12, 0, 22)
 filterWorkspaceBox.Position = UDim2.new(0, 6, 0, 32)
@@ -305,7 +345,6 @@ for idx, clsName in ipairs(insertClasses) do
 		if _G.__ClassicDexInsert then _G.__ClassicDexInsert(clsName) end
 	end)
 end
-
 local btnClearQ = Instance.new("TextButton", footer)
 btnClearQ.Size = UDim2.new(0, 46, 0, 24)
 btnClearQ.Position = UDim2.new(1, -150, 0, 5)
@@ -327,9 +366,10 @@ btnRejoin.TextColor3 = Color3.new(1, 1, 1)
 btnRejoin.Font = Enum.Font.SourceSansBold
 btnRejoin.TextSize = 12
 Instance.new("UICorner", btnRejoin).CornerRadius = UDim.new(0, 4)
+
 local scriptWin = Instance.new("Frame", gui)
-scriptWin.Size = UDim2.new(0, 460, 0, 360)
-scriptWin.Position = UDim2.new(0.5, -230, 0.5, -180)
+scriptWin.Size = UDim2.new(0, 460, 0, 390)
+scriptWin.Position = UDim2.new(0.5, -230, 0.5, -195)
 scriptWin.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
 scriptWin.BorderSizePixel = 1
 scriptWin.BorderColor3 = Color3.fromRGB(22, 22, 22)
@@ -346,7 +386,7 @@ local scriptTitle = Instance.new("TextLabel", scriptBar)
 scriptTitle.Size = UDim2.new(1, -30, 1, 0)
 scriptTitle.Position = UDim2.new(0, 8, 0, 0)
 scriptTitle.BackgroundTransparency = 1
-scriptTitle.Text = "Script Editor & Activator"
+scriptTitle.Text = "Script & Remote Inspector"
 scriptTitle.TextColor3 = Color3.new(1, 1, 1)
 scriptTitle.Font = Enum.Font.SourceSansBold
 scriptTitle.TextSize = 13
@@ -398,9 +438,38 @@ scriptStatusLbl.TextSize = 11
 scriptStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
 scriptStatusLbl.TextTruncate = Enum.TextTruncate.AtEnd
 
+local customArgBar = Instance.new("Frame", scriptWin)
+customArgBar.Size = UDim2.new(1, 0, 0, 28)
+customArgBar.Position = UDim2.new(0, 0, 0, 54)
+customArgBar.BackgroundColor3 = Color3.fromRGB(34, 36, 42)
+customArgBar.BorderSizePixel = 0
+
+local customArgBox = Instance.new("TextBox", customArgBar)
+customArgBox.Size = UDim2.new(1, -92, 0, 22)
+customArgBox.Position = UDim2.new(0, 6, 0, 3)
+customArgBox.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
+customArgBox.BorderSizePixel = 1
+customArgBox.BorderColor3 = Color3.fromRGB(60, 64, 72)
+customArgBox.PlaceholderText = 'Remote args e.g. "Sword", 100, true'
+customArgBox.Text = ""
+customArgBox.TextColor3 = Color3.new(1, 1, 1)
+customArgBox.Font = Enum.Font.Code
+customArgBox.TextSize = 11
+customArgBox.ClearTextOnFocus = false
+
+local btnFireCustomArg = Instance.new("TextButton", customArgBar)
+btnFireCustomArg.Size = UDim2.new(0, 78, 0, 22)
+btnFireCustomArg.Position = UDim2.new(1, -82, 0, 3)
+btnFireCustomArg.BackgroundColor3 = Color3.fromRGB(195, 125, 40)
+btnFireCustomArg.BorderSizePixel = 0
+btnFireCustomArg.Text = "Fire Args"
+btnFireCustomArg.TextColor3 = Color3.new(1, 1, 1)
+btnFireCustomArg.Font = Enum.Font.SourceSansBold
+btnFireCustomArg.TextSize = 11
+Instance.new("UICorner", btnFireCustomArg).CornerRadius = UDim.new(0, 4)
 local scriptScroll = Instance.new("ScrollingFrame", scriptWin)
-scriptScroll.Size = UDim2.new(1, -8, 1, -58)
-scriptScroll.Position = UDim2.new(0, 4, 0, 56)
+scriptScroll.Size = UDim2.new(1, -8, 1, -86)
+scriptScroll.Position = UDim2.new(0, 4, 0, 84)
 scriptScroll.BackgroundColor3 = Color3.fromRGB(26, 26, 26)
 scriptScroll.BorderSizePixel = 0
 scriptScroll.ScrollBarThickness = 6
@@ -426,6 +495,66 @@ scriptBox:GetPropertyChangedSignal("Text"):Connect(function()
 	scriptScroll.CanvasSize = UDim2.new(0, 0, 0, h + 10)
 end)
 
+local spyWin = Instance.new("Frame", gui)
+spyWin.Size = UDim2.new(0, 450, 0, 310)
+spyWin.Position = UDim2.new(0.5, -225, 0.5, -155)
+spyWin.BackgroundColor3 = Color3.fromRGB(32, 35, 42)
+spyWin.BorderSizePixel = 1
+spyWin.BorderColor3 = Color3.fromRGB(20, 22, 28)
+spyWin.Visible = false
+spyWin.Active = true
+spyWin.Draggable = true
+
+local spyTop = Instance.new("Frame", spyWin)
+spyTop.Size = UDim2.new(1, 0, 0, 26)
+spyTop.BackgroundColor3 = Color3.fromRGB(46, 50, 60)
+spyTop.BorderSizePixel = 0
+
+local spyTitle = Instance.new("TextLabel", spyTop)
+spyTitle.Size = UDim2.new(1, -150, 1, 0)
+spyTitle.Position = UDim2.new(0, 8, 0, 0)
+spyTitle.BackgroundTransparency = 1
+spyTitle.Text = "Live Remote Spy (Tap entry to Replay)"
+spyTitle.TextColor3 = Color3.fromRGB(255, 200, 95)
+spyTitle.Font = Enum.Font.SourceSansBold
+spyTitle.TextSize = 13
+spyTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+local spyToggleBtn = Instance.new("TextButton", spyTop)
+spyToggleBtn.Size = UDim2.new(0, 64, 0, 20)
+spyToggleBtn.Position = UDim2.new(1, -138, 0, 3)
+spyToggleBtn.BackgroundColor3 = Color3.fromRGB(150, 60, 60)
+spyToggleBtn.Text = "Spy: OFF"
+spyToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+spyToggleBtn.Font = Enum.Font.SourceSansBold
+spyToggleBtn.TextSize = 11
+
+local spyClearBtn = Instance.new("TextButton", spyTop)
+spyClearBtn.Size = UDim2.new(0, 42, 0, 20)
+spyClearBtn.Position = UDim2.new(1, -70, 0, 3)
+spyClearBtn.BackgroundColor3 = Color3.fromRGB(70, 75, 85)
+spyClearBtn.Text = "Clear"
+spyClearBtn.TextColor3 = Color3.new(1, 1, 1)
+spyClearBtn.Font = Enum.Font.SourceSansBold
+spyClearBtn.TextSize = 11
+
+local spyCloseBtn = Instance.new("TextButton", spyTop)
+spyCloseBtn.Size = UDim2.new(0, 22, 0, 22)
+spyCloseBtn.Position = UDim2.new(1, -24, 0, 2)
+spyCloseBtn.BackgroundTransparency = 1
+spyCloseBtn.Text = "X"
+spyCloseBtn.TextColor3 = Color3.new(1, 1, 1)
+spyCloseBtn.Font = Enum.Font.GothamBold
+spyCloseBtn.TextSize = 12
+spyCloseBtn.MouseButton1Click:Connect(function() spyWin.Visible = false end)
+
+local spyScroll = Instance.new("ScrollingFrame", spyWin)
+spyScroll.Size = UDim2.new(1, -8, 1, -32)
+spyScroll.Position = UDim2.new(0, 4, 0, 28)
+spyScroll.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
+spyScroll.BorderSizePixel = 0
+spyScroll.ScrollBarThickness = 6
+
 local expandedNodes = {
 	[Players] = true,
 	[player] = true,
@@ -435,6 +564,111 @@ local expandedNodes = {
 
 local selectedInstance = nil
 local decompFn = decompile or (syn and syn.decompile)
+local function rebuildSpyList()
+	for _, ch in ipairs(spyScroll:GetChildren()) do ch:Destroy() end
+	local y = 2
+	for i = #capturedRemoteLogs, 1, -1 do
+		local entry = capturedRemoteLogs[i]
+		local row = Instance.new("Frame", spyScroll)
+		row.Size = UDim2.new(1, -6, 0, 38)
+		row.Position = UDim2.new(0, 3, 0, y)
+		row.BackgroundColor3 = Color3.fromRGB(36, 40, 48)
+		row.BorderSizePixel = 0
+
+		local lbl = Instance.new("TextLabel", row)
+		lbl.Size = UDim2.new(1, -116, 1, 0)
+		lbl.Position = UDim2.new(0, 6, 0, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = string.format("[%s] %s(%s)", entry.method, entry.remote.Name, entry.argPreview)
+		lbl.TextColor3 = Color3.fromRGB(235, 240, 250)
+		lbl.Font = Enum.Font.Code
+		lbl.TextSize = 11
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextWrapped = true
+
+		local repBtn = Instance.new("TextButton", row)
+		repBtn.Size = UDim2.new(0, 52, 0, 26)
+		repBtn.Position = UDim2.new(1, -110, 0, 6)
+		repBtn.BackgroundColor3 = Color3.fromRGB(46, 155, 85)
+		repBtn.Text = "Replay"
+		repBtn.TextColor3 = Color3.new(1, 1, 1)
+		repBtn.Font = Enum.Font.SourceSansBold
+		repBtn.TextSize = 11
+		repBtn.MouseButton1Click:Connect(function()
+			if entry.remote and entry.remote.Parent then
+				if entry.method == "FireServer" then
+					pcall(function() entry.remote:FireServer(table.unpack(entry.args)) end)
+				elseif entry.method == "InvokeServer" then
+					task.spawn(function() pcall(function() entry.remote:InvokeServer(table.unpack(entry.args)) end) end)
+				end
+				statusLbl.Text = "Replayed: " .. entry.remote.Name
+			end
+		end)
+
+		local editBtn = Instance.new("TextButton", row)
+		editBtn.Size = UDim2.new(0, 50, 0, 26)
+		editBtn.Position = UDim2.new(1, -54, 0, 6)
+		editBtn.BackgroundColor3 = Color3.fromRGB(45, 125, 185)
+		editBtn.Text = "Inspect"
+		editBtn.TextColor3 = Color3.new(1, 1, 1)
+		editBtn.Font = Enum.Font.SourceSansBold
+		editBtn.TextSize = 11
+		editBtn.MouseButton1Click:Connect(function()
+			selectedInstance = entry.remote
+			viewingScriptInst = entry.remote
+			customArgBox.Text = entry.argPreview
+			scriptTitle.Text = string.format("Inspector - %s [%s]", entry.remote.Name, entry.remote.ClassName)
+			scriptBox.Text = string.format("-- Captured Call:\ngame.%s:%s(%s)", entry.remote:GetFullName(), entry.method, entry.argPreview)
+			scriptWin.Visible = true
+		end)
+
+		y += 40
+	end
+	spyScroll.CanvasSize = UDim2.new(0, 0, 0, y + 4)
+end
+
+if hookmetamethod and getnamecallmethod and checkcaller then
+	local oldNc
+	oldNc = hookmetamethod(game, "__namecall", function(self, ...)
+		local method = getnamecallmethod()
+		if remoteSpyEnabled and not checkcaller() and typeof(self) == "Instance" then
+			if (method == "FireServer" and self:IsA("RemoteEvent")) or (method == "InvokeServer" and self:IsA("RemoteFunction")) then
+				local args = { ... }
+				local formatted = {}
+				for i, a in ipairs(args) do formatted[i] = serializeLuaArg(a) end
+				capturedRemoteLogs[#capturedRemoteLogs + 1] = {
+					remote = self,
+					method = method,
+					args = args,
+					argPreview = table.concat(formatted, ", "),
+				}
+				if #capturedRemoteLogs > 40 then table.remove(capturedRemoteLogs, 1) end
+				if spyWin.Visible then task.defer(rebuildSpyList) end
+			end
+		end
+		return oldNc(self, ...)
+	end)
+end
+
+local function toggleRemoteSpy()
+	remoteSpyEnabled = not remoteSpyEnabled
+	local txt = remoteSpyEnabled and "Spy: ON" or "Spy: OFF"
+	local col = remoteSpyEnabled and Color3.fromRGB(46, 155, 85) or Color3.fromRGB(150, 60, 60)
+	topSpyBtn.Text = txt; topSpyBtn.BackgroundColor3 = col
+	spyToggleBtn.Text = txt; spyToggleBtn.BackgroundColor3 = col
+	statusLbl.Text = remoteSpyEnabled and "Remote Spy Active" or "Remote Spy Paused"
+end
+
+topSpyBtn.MouseButton1Click:Connect(toggleRemoteSpy)
+spyToggleBtn.MouseButton1Click:Connect(toggleRemoteSpy)
+sideSpyBtn.MouseButton1Click:Connect(function()
+	spyWin.Visible = not spyWin.Visible
+	if spyWin.Visible then rebuildSpyList() end
+end)
+spyClearBtn.MouseButton1Click:Connect(function()
+	table.clear(capturedRemoteLogs)
+	rebuildSpyList()
+end)
 
 local function updateStatus()
 	local totalQ = #pendingEdits + #pendingAttrs + #pendingCreates + #pendingClones + #pendingScripts
@@ -499,10 +733,7 @@ local ALL_INSPECTABLE_PROPS = {
 }
 
 local function renderPropertiesGrid(inst)
-	for _, ch in ipairs(propScroll:GetChildren()) do
-		ch:Destroy()
-	end
-
+	for _, ch in ipairs(propScroll:GetChildren()) do ch:Destroy() end
 	if not inst or (not inst.Parent and inst ~= game) then
 		propHeaderLbl.Text = "Properties"
 		propScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -511,7 +742,6 @@ local function renderPropertiesGrid(inst)
 
 	propHeaderLbl.Text = string.format("Properties - %s \"%s\"", inst.ClassName, inst.Name)
 	local propFilter = string.lower(string.gsub(searchPropBox.Text, "^%s*(.-)%s*$", "%1"))
-
 	local y = 0
 	local function matchesPropFilter(nameStr)
 		if propFilter == "" then return true end
@@ -563,7 +793,6 @@ local function renderPropertiesGrid(inst)
 				onToggle(currentBool)
 			end)
 		end
-
 		y += 22
 	end
 	local function addTextRow(labelName, displayVal, readOnly, onCommit)
@@ -601,16 +830,13 @@ local function renderPropertiesGrid(inst)
 		rightCell.ClearTextOnFocus = false
 
 		if not readOnly and onCommit then
-			rightCell.Focused:Connect(function()
-				rightCell.BackgroundColor3 = Color3.fromRGB(25, 55, 90)
-			end)
+			rightCell.Focused:Connect(function() rightCell.BackgroundColor3 = Color3.fromRGB(25, 55, 90) end)
 			rightCell.FocusLost:Connect(function()
 				rightCell.BackgroundColor3 = Color3.fromRGB(43, 43, 43)
 				local trimmed = string.gsub(rightCell.Text, "^%s*(.-)%s*$", "%1")
 				onCommit(trimmed)
 			end)
 		end
-
 		y += 22
 	end
 
@@ -637,9 +863,7 @@ local function renderPropertiesGrid(inst)
 					local okSet, errSet = pcall(function() inst[prop] = parsed end)
 					table.insert(pendingEdits, { path = pathSnap, prop = prop, valType = vType, val = newRaw })
 					statusLbl.Text = okSet and ("Set " .. prop) or ("Queued/blocked " .. prop .. ": " .. tostring(errSet))
-					if okSet and prop == "Name" then
-						propHeaderLbl.Text = string.format("Properties - %s \"%s\"", inst.ClassName, inst.Name)
-					end
+					if okSet and prop == "Name" then propHeaderLbl.Text = string.format("Properties - %s \"%s\"", inst.ClassName, inst.Name) end
 					updateStatus()
 				end)
 			end
@@ -676,8 +900,7 @@ local function renderPropertiesGrid(inst)
 		if k and v then
 			k = string.gsub(k, "^%s*(.-)%s*$", "%1")
 			v = string.gsub(v, "^%s*(.-)%s*$", "%1")
-			local aType = (string.lower(v) == "true" or string.lower(v) == "false") and "boolean"
-				or (tonumber(v) ~= nil and "number" or "string")
+			local aType = (string.lower(v) == "true" or string.lower(v) == "false") and "boolean" or (tonumber(v) ~= nil and "number" or "string")
 			local pathSnap = makePortablePath(inst)
 			local okSet, errSet = pcall(function() inst:SetAttribute(k, parseTypedValue(v, aType)) end)
 			table.insert(pendingAttrs, { path = pathSnap, name = k, valType = aType, val = v })
@@ -757,9 +980,7 @@ local function rebuildExplorerTree()
 
 		row.MouseButton1Click:Connect(function()
 			insertMenu.Visible = false
-			if query == "" and hasKids then
-				expandedNodes[inst] = not expandedNodes[inst]
-			end
+			if query == "" and hasKids then expandedNodes[inst] = not expandedNodes[inst] end
 			selectedInstance = inst
 			renderPropertiesGrid(inst)
 			updateStatus()
@@ -782,8 +1003,7 @@ local function rebuildExplorerTree()
 				for _, desc in ipairs(descs) do
 					if desc ~= gui and not desc:IsDescendantOf(gui) then
 						local okInfo, dName, dClass = pcall(function() return desc.Name, desc.ClassName end)
-						if okInfo and (string.find(string.lower(dName), query, 1, true)
-							or string.find(string.lower(dClass), query, 1, true)) then
+						if okInfo and (string.find(string.lower(dName), query, 1, true) or string.find(string.lower(dClass), query, 1, true)) then
 							addTreeRow(desc, 0)
 							if rowCount >= MAX_ROWS then break end
 						end
@@ -793,9 +1013,7 @@ local function rebuildExplorerTree()
 			if rowCount >= MAX_ROWS then break end
 		end
 	else
-		for _, srv in ipairs(roots) do
-			addTreeRow(srv, 0)
-		end
+		for _, srv in ipairs(roots) do addTreeRow(srv, 0) end
 	end
 
 	treeScroll.CanvasSize = UDim2.new(0, 0, 0, y + 6)
@@ -803,10 +1021,7 @@ end
 
 _G.__ClassicDexRebuild = rebuildExplorerTree
 _G.__ClassicDexInsert = function(clsName)
-	if not selectedInstance or selectedInstance == game then
-		statusLbl.Text = "Select parent folder first"
-		return
-	end
+	if not selectedInstance or selectedInstance == game then statusLbl.Text = "Select parent folder first" return end
 	local targetParent = selectedInstance
 	local pathBefore = makePortablePath(targetParent)
 	local objName = clsName .. "_" .. tostring(#targetParent:GetChildren() + 1)
@@ -814,25 +1029,16 @@ _G.__ClassicDexInsert = function(clsName)
 	local ok, created = pcall(function()
 		local inst = Instance.new(clsName)
 		inst.Name = objName
-		if inst:IsA("BasePart") then
-			inst.Anchored = true
-			inst.Size = Vector3.new(4, 1, 4)
-		end
+		if inst:IsA("BasePart") then inst.Anchored = true; inst.Size = Vector3.new(4, 1, 4) end
 		inst.Parent = targetParent
 		return inst
 	end)
 
-	if not ok or not created or created.Parent ~= targetParent then
-		statusLbl.Text = "Insert failed: " .. tostring(created)
-		return
-	end
-
+	if not ok or not created or created.Parent ~= targetParent then statusLbl.Text = "Insert failed: " .. tostring(created) return end
 	expandedNodes[targetParent] = true
 	selectedInstance = created
 	table.insert(pendingCreates, { parentPath = pathBefore, className = clsName, name = created.Name })
-	rebuildExplorerTree()
-	renderPropertiesGrid(selectedInstance)
-	updateStatus()
+	rebuildExplorerTree(); renderPropertiesGrid(selectedInstance); updateStatus()
 end
 
 local function triggerClone()
@@ -848,14 +1054,10 @@ end
 local function triggerPasteInto()
 	if not clipboardSourceInst or not clipboardSourceInst.Parent then statusLbl.Text = "Copy an item first" return end
 	if not selectedInstance or selectedInstance == game then statusLbl.Text = "Select target folder" return end
-	if selectedInstance == clipboardSourceInst or selectedInstance:IsDescendantOf(clipboardSourceInst) then
-		statusLbl.Text = "Cannot paste into self"
-		return
-	end
+	if selectedInstance == clipboardSourceInst or selectedInstance:IsDescendantOf(clipboardSourceInst) then statusLbl.Text = "Cannot paste into self" return end
 
 	local srcPath = makePortablePath(clipboardSourceInst)
 	local dstPath = makePortablePath(selectedInstance)
-
 	local ok, copy = pcall(function()
 		clipboardSourceInst.Archivable = true
 		local c = clipboardSourceInst:Clone()
@@ -863,17 +1065,11 @@ local function triggerPasteInto()
 		return c
 	end)
 
-	if not ok or not copy or copy.Parent ~= selectedInstance then
-		statusLbl.Text = "Paste failed: " .. tostring(copy)
-		return
-	end
-
+	if not ok or not copy or copy.Parent ~= selectedInstance then statusLbl.Text = "Paste failed: " .. tostring(copy) return end
 	expandedNodes[selectedInstance] = true
 	selectedInstance = copy
 	table.insert(pendingClones, { sourcePath = srcPath, destParentPath = dstPath, newName = copy.Name })
-	rebuildExplorerTree()
-	renderPropertiesGrid(selectedInstance)
-	updateStatus()
+	rebuildExplorerTree(); renderPropertiesGrid(selectedInstance); updateStatus()
 end
 local function executeCodeBoundToScript(codeStr, targetScript)
 	local fn, compileErr = loadstring(codeStr)
@@ -884,18 +1080,68 @@ local function executeCodeBoundToScript(codeStr, targetScript)
 	end
 	task.spawn(function()
 		local okRun, runErr = pcall(fn)
-		if not okRun then
-			scriptStatusLbl.Text = "Err: " .. tostring(runErr)
-		end
+		if not okRun then scriptStatusLbl.Text = "Err: " .. tostring(runErr) end
 	end)
 	return true
 end
 
+local function inspectAndTriggerRemote(rem)
+	local logs = { "-- REMOTE INSPECTOR: " .. rem:GetFullName() .. " [" .. rem.ClassName .. "]" }
+	if rem:IsA("RemoteEvent") then
+		if getconnections then
+			local okC, conns = pcall(getconnections, rem.OnClientEvent)
+			if okC and conns then
+				logs[#logs + 1] = string.format("-- Client Listeners (OnClientEvent): %d found", #conns)
+				for i, c in ipairs(conns) do
+					if c.Function and debug.getinfo then
+						local info = debug.getinfo(c.Function)
+						logs[#logs + 1] = string.format("   [%d] Source: %s (Line %s)", i, tostring(info.short_src), tostring(info.currentline))
+					end
+				end
+			end
+		end
+		pcall(function() rem:FireServer() end)
+		pcall(function() rem:FireServer(true) end)
+		pcall(function() rem:FireServer(1) end)
+		pcall(function() rem:FireServer(player) end)
+		logs[#logs + 1] = "-- Sent FireServer() tests (empty, true, 1, LocalPlayer)"
+		if firesignal then pcall(firesignal, rem.OnClientEvent); logs[#logs + 1] = "-- Fired OnClientEvent client signal" end
+	elseif rem:IsA("RemoteFunction") then
+		logs[#logs + 1] = "-- Invoking RemoteFunction:InvokeServer()..."
+		task.spawn(function()
+			local okR, res = pcall(function() return rem:InvokeServer() end)
+			scriptStatusLbl.Text = okR and ("Returned: " .. tostring(res)) or ("Err: " .. tostring(res))
+		end)
+	elseif rem:IsA("BindableEvent") then
+		pcall(function() rem:Fire() end); logs[#logs + 1] = "-- Fired BindableEvent:Fire()"
+	elseif rem:IsA("BindableFunction") then
+		task.spawn(function() pcall(function() rem:Invoke() end) end); logs[#logs + 1] = "-- Invoked BindableFunction:Invoke()"
+	end
+
+	logs[#logs + 1] = "\n-- Scanning client scripts for what triggers this Remote..."
+	local targetName, matches = rem.Name, 0
+	if decompFn then
+		for _, srv in ipairs({ player, ReplicatedStorage, StarterPlayer, StarterGui, workspace }) do
+			for _, scr in ipairs(srv:GetDescendants()) do
+				if (scr:IsA("LocalScript") or scr:IsA("ModuleScript")) and matches < 8 then
+					local okD, src = pcall(decompFn, scr)
+					if okD and type(src) == "string" and string.find(src, targetName, 1, true) then
+						matches += 1
+						logs[#logs + 1] = "-- [Referenced in] " .. scr:GetFullName()
+						for line in string.gmatch(src, "[^\r\n]+") do
+							if string.find(line, targetName, 1, true) then logs[#logs + 1] = "   > " .. string.gsub(line, "^%s+", "") end
+						end
+					end
+				end
+			end
+		end
+	end
+	if matches == 0 then logs[#logs + 1] = "-- No client script references found for '" .. targetName .. "'" end
+	return string.format("Fired Remote (%d ref)", matches), table.concat(logs, "\n")
+end
 local function discoverAndTriggerActivators(targetScript)
 	if not targetScript then return "No script selected", "" end
-	local logs = {}
-	local triggered = 0
-
+	local logs, triggered = {}, 0
 	if targetScript:IsA("LocalScript") then
 		pcall(function() targetScript.Disabled = false end)
 		pcall(function() targetScript.Enabled = true end)
@@ -903,211 +1149,147 @@ local function discoverAndTriggerActivators(targetScript)
 		triggered += 1
 	end
 
-	local containers = {}
-	local seenC = {}
+	local containers, seenC = {}, {}
 	local function addContainer(c)
 		if c and c ~= game and not seenC[c] and not c:IsA("Workspace") and not c:IsA("Players") then
-			seenC[c] = true
-			containers[#containers + 1] = c
+			seenC[c] = true; containers[#containers + 1] = c
 		end
 	end
-
-	addContainer(targetScript)
-	addContainer(targetScript.Parent)
+	addContainer(targetScript); addContainer(targetScript.Parent)
 	if targetScript.Parent and targetScript.Parent.Parent then
 		local gp = targetScript.Parent.Parent
-		if gp:IsA("Model") or gp:IsA("Tool") or gp:IsA("BasePart") or gp:IsA("ScreenGui") then
-			addContainer(gp)
-		end
+		if gp:IsA("Model") or gp:IsA("Tool") or gp:IsA("BasePart") or gp:IsA("ScreenGui") then addContainer(gp) end
 	end
 
 	local myChar = player.Character
 	local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
-
 	for _, box in ipairs(containers) do
-		local all = box:GetDescendants()
-		all[#all + 1] = box
+		local all = box:GetDescendants(); all[#all + 1] = box
 		for _, item in ipairs(all) do
 			if item:IsA("ClickDetector") then
 				logs[#logs + 1] = "-- [Found ClickDetector] " .. item:GetFullName()
-				if fireclickdetector then
-					pcall(fireclickdetector, item)
-					logs[#logs + 1] = "   -> Fired ClickDetector!"
-					triggered += 1
-				end
+				if fireclickdetector then pcall(fireclickdetector, item); logs[#logs + 1] = "   -> Fired ClickDetector!"; triggered += 1 end
 			elseif item:IsA("ProximityPrompt") then
 				logs[#logs + 1] = "-- [Found ProximityPrompt] " .. item:GetFullName()
-				if fireproximityprompt then
-					pcall(fireproximityprompt, item)
-					logs[#logs + 1] = "   -> Fired ProximityPrompt!"
-					triggered += 1
-				end
+				if fireproximityprompt then pcall(fireproximityprompt, item); logs[#logs + 1] = "   -> Fired ProximityPrompt!"; triggered += 1 end
 			elseif item:IsA("TouchTransmitter") and item.Parent and item.Parent:IsA("BasePart") then
 				logs[#logs + 1] = "-- [Found TouchInterest] " .. item.Parent:GetFullName()
 				if firetouchinterest and myHrp then
-					pcall(function()
-						firetouchinterest(myHrp, item.Parent, 0)
-						task.wait(0.05)
-						firetouchinterest(myHrp, item.Parent, 1)
-					end)
-					logs[#logs + 1] = "   -> Simulated Touch on part!"
-					triggered += 1
+					pcall(function() firetouchinterest(myHrp, item.Parent, 0); task.wait(0.05); firetouchinterest(myHrp, item.Parent, 1) end)
+					logs[#logs + 1] = "   -> Simulated Touch!"; triggered += 1
 				end
 			elseif item:IsA("Seat") or item:IsA("VehicleSeat") then
-				logs[#logs + 1] = "-- [Found Seat] " .. item:GetFullName()
 				local hum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-				if hum then
-					pcall(function() item:Sit(hum) end)
-					logs[#logs + 1] = "   -> Sat Humanoid in Seat!"
-					triggered += 1
-				end
+				if hum then pcall(function() item:Sit(hum) end); logs[#logs + 1] = "-- [Sat in Seat] " .. item:GetFullName(); triggered += 1 end
 			elseif item:IsA("RemoteEvent") then
-				logs[#logs + 1] = "-- [Found RemoteEvent] " .. item:GetFullName()
-				pcall(function() item:FireServer() end)
-				logs[#logs + 1] = "   -> Fired RemoteEvent:FireServer()"
-				triggered += 1
+				pcall(function() item:FireServer() end); logs[#logs + 1] = "-- [Fired RemoteEvent] " .. item:GetFullName(); triggered += 1
 			elseif item:IsA("RemoteFunction") then
-				logs[#logs + 1] = "-- [Found RemoteFunction] " .. item:GetFullName()
-				task.spawn(function() pcall(function() item:InvokeServer() end) end)
-				logs[#logs + 1] = "   -> Invoked RemoteFunction:InvokeServer()"
-				triggered += 1
+				task.spawn(function() pcall(function() item:InvokeServer() end) end); logs[#logs + 1] = "-- [Invoked RemoteFunction] " .. item:GetFullName(); triggered += 1
 			elseif item:IsA("BoolValue") and item.Value == false then
-				logs[#logs + 1] = "-- [Found BoolValue=false] " .. item:GetFullName()
-				pcall(function() item.Value = true end)
-				logs[#logs + 1] = "   -> Set BoolValue to true"
-				triggered += 1
-			elseif item:IsA("GuiButton") then
-				logs[#logs + 1] = "-- [Found GuiButton] " .. item:GetFullName()
-				if firesignal then
-					pcall(firesignal, item.MouseButton1Click)
-					pcall(firesignal, item.Activated)
-					logs[#logs + 1] = "   -> Fired GuiButton signals!"
-					triggered += 1
-				end
+				pcall(function() item.Value = true end); logs[#logs + 1] = "-- [Set BoolValue=true] " .. item:GetFullName(); triggered += 1
+			elseif item:IsA("GuiButton") and firesignal then
+				pcall(firesignal, item.MouseButton1Click); pcall(firesignal, item.Activated); logs[#logs + 1] = "-- [Fired GuiButton] " .. item:GetFullName(); triggered += 1
 			end
 		end
 	end
-
-	local scrLow = string.lower(targetScript.Name)
-	for _, rem in ipairs(ReplicatedStorage:GetDescendants()) do
-		if (rem:IsA("RemoteEvent") or rem:IsA("RemoteFunction")) and string.find(string.lower(rem.Name), scrLow, 1, true) then
-			logs[#logs + 1] = "-- [Matched ReplicatedStorage Remote] " .. rem:GetFullName()
-			if rem:IsA("RemoteEvent") then
-				pcall(function() rem:FireServer() end)
-				logs[#logs + 1] = "   -> Fired matched RemoteEvent!"
-			else
-				task.spawn(function() pcall(function() rem:InvokeServer() end) end)
-				logs[#logs + 1] = "   -> Invoked matched RemoteFunction!"
-			end
-			triggered += 1
-		end
-	end
-
-	if triggered == 0 then
-		logs[#logs + 1] = "-- No external ClickDetector/Prompt/Touch/Remote found near " .. targetScript.Name
-	end
+	if triggered == 0 then logs[#logs + 1] = "-- No external triggers found near " .. targetScript.Name end
 	return string.format("Triggered %d activator(s)", triggered), table.concat(logs, "\n")
 end
-
 local function triggerViewScript()
 	local inst = selectedInstance
-	if not inst or not inst:IsA("LuaSourceContainer") then
-		statusLbl.Text = "Select a Script/LocalScript/Module"
-		return
-	end
+	if not inst then statusLbl.Text = "Select a Script or Remote" return end
+	local isRemote = inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") or inst:IsA("BindableEvent") or inst:IsA("BindableFunction")
+	if not inst:IsA("LuaSourceContainer") and not isRemote then statusLbl.Text = "Select a Script or Remote" return end
+
 	viewingScriptInst = inst
-	scriptTitle.Text = string.format("Editor - %s [%s]", inst.Name, inst.ClassName)
-	scriptStatusLbl.Text = "Loading..."
+	scriptTitle.Text = string.format("Inspector - %s [%s]", inst.Name, inst.ClassName)
+	scriptStatusLbl.Text = "Scanning..."
 	scriptWin.Visible = true
 
-	local existingQueued = nil
-	local pPath = makePortablePath(inst)
-	for _, sc in ipairs(pendingScripts) do
-		if sc.path == pPath then existingQueued = sc.code; break end
+	if isRemote then
+		scriptBox.Text = "-- Inspecting Remote & scanning scripts for triggers..."
+		task.spawn(function()
+			local summary, report = inspectAndTriggerRemote(inst)
+			scriptBox.Text = report; scriptStatusLbl.Text = summary; statusLbl.Text = summary
+		end)
+		return
 	end
 
-	if existingQueued then
-		scriptBox.Text = existingQueued
-		scriptStatusLbl.Text = "Loaded queued edit"
-		return
+	local pPath = makePortablePath(inst)
+	for _, sc in ipairs(pendingScripts) do
+		if sc.path == pPath then scriptBox.Text = sc.code; scriptStatusLbl.Text = "Loaded queued edit"; return end
 	end
 
 	scriptBox.Text = "-- Inspecting " .. inst:GetFullName() .. "..."
 	task.spawn(function()
 		if inst:IsA("Script") and not inst:IsA("LocalScript") then
 			local okSrc, rawSrc = pcall(function() return inst.Source end)
-			if okSrc and type(rawSrc) == "string" and rawSrc ~= "" then
-				scriptBox.Text = rawSrc
-				scriptStatusLbl.Text = "Server Script"
-				return
-			end
+			if okSrc and type(rawSrc) == "string" and rawSrc ~= "" then scriptBox.Text = rawSrc; scriptStatusLbl.Text = "Server Script"; return end
 			local _, scanReport = discoverAndTriggerActivators(inst)
-			scriptBox.Text = "-- Server Script bytecode is hidden by Roblox.\n-- Activator Scan for " .. inst:GetFullName() .. ":\n" .. scanReport .. "\n\n-- Tap 'Find & Trigger' anytime to activate its triggers!"
+			scriptBox.Text = "-- Server Script bytecode hidden.\n-- Activator Scan:\n" .. scanReport
 			scriptStatusLbl.Text = "Scanned Triggers"
 			return
 		end
-		if not decompFn then
-			scriptBox.Text = "-- Executor lacks decompile(). Write custom code here:"
-			scriptStatusLbl.Text = "No decompiler"
-			return
-		end
+		if not decompFn then scriptBox.Text = "-- No decompile() available."; scriptStatusLbl.Text = "No decompiler"; return end
 		local ok, src = pcall(decompFn, inst)
-		if ok and type(src) == "string" and src ~= "" then
-			scriptBox.Text = src
-			scriptStatusLbl.Text = "Editable"
-		else
-			scriptBox.Text = "-- Decompile failed: " .. tostring(src) .. "\n-- Write custom code below:"
-			scriptStatusLbl.Text = "Empty"
-		end
+		scriptBox.Text = (ok and type(src) == "string" and src ~= "") and src or ("-- Decompile failed: " .. tostring(src))
+		scriptStatusLbl.Text = ok and "Editable" or "Empty"
 	end)
 end
 
+btnFireCustomArg.MouseButton1Click:Connect(function()
+	local inst = viewingScriptInst or selectedInstance
+	if not inst or not (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") or inst:IsA("BindableEvent") or inst:IsA("BindableFunction")) then
+		scriptStatusLbl.Text = "Select a Remote first"
+		return
+	end
+	local okArgs, args = parseCustomArgs(customArgBox.Text)
+	if not okArgs then scriptStatusLbl.Text = "Arg syntax err"; return end
+	if inst:IsA("RemoteEvent") then
+		local okF, errF = pcall(function() inst:FireServer(table.unpack(args)) end)
+		scriptStatusLbl.Text = okF and "Fired custom args!" or tostring(errF)
+	elseif inst:IsA("RemoteFunction") then
+		scriptStatusLbl.Text = "Invoking..."
+		task.spawn(function()
+			local okI, res = pcall(function() return inst:InvokeServer(table.unpack(args)) end)
+			scriptStatusLbl.Text = okI and ("Returned: " .. tostring(res)) or tostring(res)
+		end)
+	elseif inst:IsA("BindableEvent") then
+		pcall(function() inst:Fire(table.unpack(args)) end); scriptStatusLbl.Text = "Fired Bindable!"
+	elseif inst:IsA("BindableFunction") then
+		task.spawn(function() pcall(function() inst:Invoke(table.unpack(args)) end) end); scriptStatusLbl.Text = "Invoked Bindable!"
+	end
+end)
 btnRunScript.MouseButton1Click:Connect(function()
 	local ok, err = executeCodeBoundToScript(scriptBox.Text, viewingScriptInst)
 	scriptStatusLbl.Text = ok and "Ran code!" or tostring(err)
-	statusLbl.Text = ok and ("Ran: " .. (viewingScriptInst and viewingScriptInst.Name or "code")) or tostring(err)
 end)
 
 btnActivateScr.MouseButton1Click:Connect(function()
 	local inst = viewingScriptInst or selectedInstance
-	if not inst or not inst:IsA("LuaSourceContainer") then
-		scriptStatusLbl.Text = "Select a Script first"
+	if not inst then scriptStatusLbl.Text = "Select Script/Remote" return end
+	if inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") or inst:IsA("BindableEvent") or inst:IsA("BindableFunction") then
+		local summary, report = inspectAndTriggerRemote(inst)
+		scriptBox.Text = report; scriptStatusLbl.Text = summary; statusLbl.Text = summary
 		return
 	end
+	if not inst:IsA("LuaSourceContainer") then scriptStatusLbl.Text = "Select Script/Remote" return end
 	local summary, report = discoverAndTriggerActivators(inst)
-	scriptBox.Text = "-- ACTIVATOR SCAN & TRIGGER REPORT:\n" .. report .. "\n\n" .. scriptBox.Text
-	scriptStatusLbl.Text = summary
-	statusLbl.Text = summary
+	scriptBox.Text = "-- ACTIVATOR REPORT:\n" .. report .. "\n\n" .. scriptBox.Text
+	scriptStatusLbl.Text = summary; statusLbl.Text = summary
 end)
 
 btnQueueScript.MouseButton1Click:Connect(function()
-	if not viewingScriptInst then scriptStatusLbl.Text = "Open a script first" return end
-	local pPath = makePortablePath(viewingScriptInst)
-	local replaced = false
+	if not viewingScriptInst or not viewingScriptInst:IsA("LuaSourceContainer") then scriptStatusLbl.Text = "Open a script first" return end
+	local pPath, replaced = makePortablePath(viewingScriptInst), false
 	for _, sc in ipairs(pendingScripts) do
-		if sc.path == pPath then
-			sc.code = scriptBox.Text
-			sc.className = viewingScriptInst.ClassName
-			replaced = true
-			break
-		end
+		if sc.path == pPath then sc.code = scriptBox.Text; sc.className = viewingScriptInst.ClassName; replaced = true; break end
 	end
-	if not replaced then
-		table.insert(pendingScripts, {
-			path = pPath,
-			className = viewingScriptInst.ClassName,
-			code = scriptBox.Text,
-		})
-	end
-	scriptStatusLbl.Text = "Queued for Rejoin!"
-	updateStatus()
+	if not replaced then table.insert(pendingScripts, { path = pPath, className = viewingScriptInst.ClassName, code = scriptBox.Text }) end
+	scriptStatusLbl.Text = "Queued for Rejoin!"; updateStatus()
 end)
 
-btnClearScrText.MouseButton1Click:Connect(function()
-	scriptBox.Text = ""
-	scriptStatusLbl.Text = "Cleared"
-end)
-
+btnClearScrText.MouseButton1Click:Connect(function() scriptBox.Text = ""; scriptStatusLbl.Text = "Cleared" end)
 topAddBtn.MouseButton1Click:Connect(function() insertMenu.Visible = not insertMenu.Visible end)
 sideAddBtn.MouseButton1Click:Connect(function() insertMenu.Visible = not insertMenu.Visible end)
 topCloneBtn.MouseButton1Click:Connect(triggerClone)
@@ -1120,48 +1302,30 @@ topRefBtn.MouseButton1Click:Connect(rebuildExplorerTree)
 sideDelBtn.MouseButton1Click:Connect(function()
 	if selectedInstance and selectedInstance.Parent and selectedInstance ~= game then
 		pcall(function() selectedInstance:Destroy() end)
-		selectedInstance = nil
-		renderPropertiesGrid(nil)
-		rebuildExplorerTree()
-		updateStatus()
+		selectedInstance = nil; renderPropertiesGrid(nil); rebuildExplorerTree(); updateStatus()
 	end
 end)
 
 local isCollapsed = false
 sideHideBtn.MouseButton1Click:Connect(function()
-	isCollapsed = not isCollapsed
-	mainPanel.Visible = not isCollapsed
-	sideHideBtn.Text = isCollapsed and "<" or ">"
+	isCollapsed = not isCollapsed; mainPanel.Visible = not isCollapsed; sideHideBtn.Text = isCollapsed and "<" or ">"
 end)
 
 filterWorkspaceBox:GetPropertyChangedSignal("Text"):Connect(rebuildExplorerTree)
-searchPropBox:GetPropertyChangedSignal("Text"):Connect(function()
-	if selectedInstance then renderPropertiesGrid(selectedInstance) end
-end)
+searchPropBox:GetPropertyChangedSignal("Text"):Connect(function() if selectedInstance then renderPropertiesGrid(selectedInstance) end end)
 
 btnClearQ.MouseButton1Click:Connect(function()
-	table.clear(pendingEdits)
-	table.clear(pendingAttrs)
-	table.clear(pendingCreates)
-	table.clear(pendingClones)
-	table.clear(pendingScripts)
-	if delfile and isfile and isfile(PATCH_FILE) then
-		pcall(function() delfile(PATCH_FILE) end)
-	end
+	table.clear(pendingEdits); table.clear(pendingAttrs); table.clear(pendingCreates); table.clear(pendingClones); table.clear(pendingScripts)
+	if delfile and isfile and isfile(PATCH_FILE) then pcall(function() delfile(PATCH_FILE) end) end
 	updateStatus()
 end)
-
 btnRejoin.MouseButton1Click:Connect(function()
 	if not writefile then statusLbl.Text = "No writefile()" return end
 	local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	if not qot then statusLbl.Text = "No queue_on_teleport()" return end
 
 	writefile(PATCH_FILE, HttpService:JSONEncode({
-		edits = pendingEdits,
-		attrs = pendingAttrs,
-		creates = pendingCreates,
-		clones = pendingClones,
-		scripts = pendingScripts,
+		edits = pendingEdits, attrs = pendingAttrs, creates = pendingCreates, clones = pendingClones, scripts = pendingScripts,
 	}))
 
 	local headerLine = string.format("local patchFile = %q\n", PATCH_FILE)
@@ -1180,8 +1344,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 			Workspace = workspace, Players = Players, Lighting = game:GetService("Lighting"),
 			ReplicatedFirst = game:GetService("ReplicatedFirst"), ReplicatedStorage = game:GetService("ReplicatedStorage"),
 			StarterGui = game:GetService("StarterGui"), StarterPack = game:GetService("StarterPack"),
-			StarterPlayer = game:GetService("StarterPlayer"), Teams = game:GetService("Teams"),
-			SoundService = game:GetService("SoundService"),
+			StarterPlayer = game:GetService("StarterPlayer"), Teams = game:GetService("Teams"), SoundService = game:GetService("SoundService"),
 		}
 
 		local function resolve(fullPath, waitTimeout)
@@ -1210,7 +1373,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 			raw = tostring(raw or "")
 			if t == "boolean" then return (string.lower(raw) == "true" or raw == "1")
 			elseif t == "number" then return tonumber(raw) or 0
-			elseif t == "Vector3" then			elseif t == "Vector3" then
+			elseif t == "Vector3" then
 				local x, y, z = string.match(raw, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 				return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
 			elseif t == "Color3" then
@@ -1224,8 +1387,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 			elseif t == "CFrame" then
 				local nums = {}
 				for n in string.gmatch(raw, "[%-%d%.]+") do nums[#nums + 1] = tonumber(n); if #nums == 12 then break end end
-				if #nums == 12 then return CFrame.new(table.unpack(nums))
-				elseif #nums >= 3 then return CFrame.new(nums[1], nums[2], nums[3]) end
+				if #nums == 12 then return CFrame.new(table.unpack(nums)) elseif #nums >= 3 then return CFrame.new(nums[1], nums[2], nums[3]) end
 			elseif t == "UDim2" then
 				local xs, xo, ys, yo = string.match(raw, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
@@ -1236,45 +1398,35 @@ btnRejoin.MouseButton1Click:Connect(function()
 			end
 			return raw
 		end
-		local spoofedProps, spoofedAttrs, doneClones, ranScripts, moduleOverrides = {}, {}, {}, {}, {}
 
+		local spoofedProps, spoofedAttrs, doneClones, ranScripts, moduleOverrides = {}, {}, {}, {}, {}
 		local function syncTargets(waitSec)
 			for _, cr in ipairs(data.creates or {}) do
 				local p = resolve(cr.parentPath, waitSec)
 				if p and not p:FindFirstChild(cr.name) then
 					pcall(function()
-						local inst = Instance.new(cr.className)
-						inst.Name = cr.name
+						local inst = Instance.new(cr.className); inst.Name = cr.name
 						if inst:IsA("BasePart") then inst.Anchored = true; inst.Size = Vector3.new(4, 1, 4) end
 						inst.Parent = p
 					end)
 				end
 			end
-
 			for idx, cl in ipairs(data.clones or {}) do
 				if not doneClones[idx] then
-					local src = resolve(cl.sourcePath, waitSec)
-					local dst = resolve(cl.destParentPath, waitSec)
+					local src, dst = resolve(cl.sourcePath, waitSec), resolve(cl.destParentPath, waitSec)
 					if src and dst then
-						pcall(function()
-							src.Archivable = true
-							local copy = src:Clone()
-							if copy then copy.Name = cl.newName or src.Name; copy.Parent = dst; doneClones[idx] = true end
-						end)
+						pcall(function() src.Archivable = true; local copy = src:Clone(); if copy then copy.Name = cl.newName or src.Name; copy.Parent = dst; doneClones[idx] = true end end)
 					end
 				end
 			end
-
 			for _, at in ipairs(data.attrs or {}) do
 				local obj = resolve(at.path, waitSec)
 				if obj then
 					local parsed = parseVal(at.val, at.valType)
 					pcall(function() obj:SetAttribute(at.name, parsed) end)
-					spoofedAttrs[obj] = spoofedAttrs[obj] or {}
-					spoofedAttrs[obj][at.name] = parsed
+					spoofedAttrs[obj] = spoofedAttrs[obj] or {}; spoofedAttrs[obj][at.name] = parsed
 				end
 			end
-
 			for _, ed in ipairs(data.edits or {}) do
 				local obj = resolve(ed.path, waitSec)
 				if obj then
@@ -1282,24 +1434,18 @@ btnRejoin.MouseButton1Click:Connect(function()
 					if ed.valType == "EnumItem" then pcall(function() enumRef = obj[ed.prop].EnumType end) end
 					local parsed = parseVal(ed.val, ed.valType, enumRef)
 					pcall(function() obj[ed.prop] = parsed end)
-					spoofedProps[obj] = spoofedProps[obj] or {}
-					spoofedProps[obj][ed.prop] = parsed
+					spoofedProps[obj] = spoofedProps[obj] or {}; spoofedProps[obj][ed.prop] = parsed
 				end
 			end
 			for idx, sc in ipairs(data.scripts or {}) do
 				local obj = resolve(sc.path, waitSec)
 				if obj then
-					if sc.className == "ModuleScript" then
-						moduleOverrides[obj] = sc.code
+					if sc.className == "ModuleScript" then moduleOverrides[obj] = sc.code
 					elseif not ranScripts[idx] then
-						ranScripts[idx] = true
-						pcall(function() obj.Disabled = true end)
+						ranScripts[idx] = true; pcall(function() obj.Disabled = true end)
 						local fn = loadstring(sc.code)
 						if fn then
-							if setfenv and getfenv then
-								local env = setmetatable({ script = obj }, { __index = getfenv() })
-								pcall(setfenv, fn, env)
-							end
+							if setfenv and getfenv then pcall(setfenv, fn, setmetatable({ script = obj }, { __index = getfenv() })) end
 							task.spawn(fn)
 						end
 					end
@@ -1313,12 +1459,8 @@ btnRejoin.MouseButton1Click:Connect(function()
 				if typeof(mod) == "Instance" and moduleOverrides[mod] then
 					local fn = loadstring(moduleOverrides[mod])
 					if fn then
-						if setfenv and getfenv then
-							local env = setmetatable({ script = mod }, { __index = getfenv() })
-							pcall(setfenv, fn, env)
-						end
-						local okM, res = pcall(fn)
-						if okM then return res end
+						if setfenv and getfenv then pcall(setfenv, fn, setmetatable({ script = mod }, { __index = getfenv() })) end
+						local okM, res = pcall(fn); if okM then return res end
 					end
 				end
 				return oldReq(mod, ...)
@@ -1328,23 +1470,15 @@ btnRejoin.MouseButton1Click:Connect(function()
 		if hookmetamethod and checkcaller then
 			local oldIndex
 			oldIndex = hookmetamethod(game, "__index", function(self, key)
-				if not checkcaller() and spoofedProps[self] and spoofedProps[self][key] ~= nil then
-					return spoofedProps[self][key]
-				end
+				if not checkcaller() and spoofedProps[self] and spoofedProps[self][key] ~= nil then return spoofedProps[self][key] end
 				return oldIndex(self, key)
 			end)
 		end
 
 		syncTargets(3)
 		local pendingSync = false
-		game.DescendantAdded:Connect(function()
-			if pendingSync then return end
-			pendingSync = true
-			task.defer(function() syncTargets(0); pendingSync = false end)
-		end)
-		task.spawn(function()
-			for _ = 1, 80 do task.wait(0.25); syncTargets(0) end
-		end)
+		game.DescendantAdded:Connect(function() if not pendingSync then pendingSync = true; task.defer(function() syncTargets(0); pendingSync = false end) end end)
+		task.spawn(function() for _ = 1, 80 do task.wait(0.25); syncTargets(0) end end)
 	]=]
 
 	qot(headerLine .. bodyCode)
