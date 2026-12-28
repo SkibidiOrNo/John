@@ -51,9 +51,11 @@ local pendingClones = {}
 local clipboardSourceInst = nil
 
 local function resolvePath(fullPath)
+	if type(fullPath) ~= "string" or fullPath == "" then return nil end
 	local segs = string.split(fullPath, ".")
 	local curr = game
 	for i, seg in ipairs(segs) do
+		if seg == "" then return nil end
 		if i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
 			curr = player
 		else
@@ -66,6 +68,7 @@ local function resolvePath(fullPath)
 end
 
 local function makePortablePath(inst)
+	if not inst then return "" end
 	if inst == player then return "Players.__LOCALPLAYER__" end
 	if inst:IsDescendantOf(player) then
 		local full = inst:GetFullName()
@@ -78,6 +81,7 @@ local function makePortablePath(inst)
 end
 
 local function parseTypedValue(rawStr, valType, enumTypeRef)
+	rawStr = tostring(rawStr or "")
 	if valType == "boolean" then
 		return (string.lower(rawStr) == "true" or rawStr == "1")
 	elseif valType == "number" then
@@ -87,11 +91,28 @@ local function parseTypedValue(rawStr, valType, enumTypeRef)
 		return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
 	elseif valType == "Color3" then
 		local r, g, b = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
-		r, g, b = tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255
+		r = tonumber(r) or 255
+		g = tonumber(g) or 255
+		b = tonumber(b) or 255
 		if r <= 1 and g <= 1 and b <= 1 and string.find(rawStr, "%.") then
-			return Color3.new(r, g, b)
+			return Color3.new(math.clamp(r, 0, 1), math.clamp(g, 0, 1), math.clamp(b, 0, 1))
 		end
-		return Color3.fromRGB(r, g, b)
+		return Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255))
+	elseif valType == "BrickColor" then
+		local okBc, bc = pcall(function() return BrickColor.new(rawStr) end)
+		if okBc and bc then return bc end
+		return BrickColor.Gray()
+	elseif valType == "CFrame" then
+		local nums = {}
+		for n in string.gmatch(rawStr, "[%-%d%.]+") do
+			nums[#nums + 1] = tonumber(n)
+			if #nums == 12 then break end
+		end
+		if #nums == 12 then
+			return CFrame.new(table.unpack(nums))
+		elseif #nums >= 3 then
+			return CFrame.new(nums[1], nums[2], nums[3])
+		end
 	elseif valType == "UDim2" then
 		local xs, xo, ys, yo = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 		return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
@@ -130,6 +151,7 @@ if isfile and readfile then
 		end
 	end)
 end
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "ClassicDexRejoinGui"
 gui.ResetOnSpawn = false
@@ -146,7 +168,6 @@ rootHolder.Parent = gui
 
 local sidebar = Instance.new("Frame", rootHolder)
 sidebar.Size = UDim2.new(0, 34, 0, 250)
-sidebar.Position = UDim2.new(0, 0, 0, 0)
 sidebar.BackgroundColor3 = Color3.fromRGB(32, 38, 46)
 sidebar.BorderSizePixel = 1
 sidebar.BorderColor3 = Color3.fromRGB(22, 26, 32)
@@ -182,164 +203,139 @@ local sideScriptBtn = makeSideIcon("S", 148, Color3.fromRGB(190, 145, 255))
 local sideDelBtn    = makeSideIcon("D", 178, Color3.fromRGB(245, 110, 110))
 local sideHideBtn   = makeSideIcon(">", 214, Color3.fromRGB(200, 200, 200))
 
+-- Main UI bridge
 local mainPanel = Instance.new("Frame", rootHolder)
 mainPanel.Size = UDim2.new(1, -34, 1, 0)
 mainPanel.Position = UDim2.new(0, 34, 0, 0)
-mainPanel.BackgroundColor3 = Color3.fromRGB(43, 43, 43)
-mainPanel.BackgroundTransparency = 0.08
+mainPanel.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
 mainPanel.BorderSizePixel = 1
-mainPanel.BorderColor3 = Color3.fromRGB(24, 24, 24)
+mainPanel.BorderColor3 = Color3.fromRGB(22, 22, 22)
 
-local expTopBar = Instance.new("Frame", mainPanel)
-expTopBar.Size = UDim2.new(1, 0, 0, 24)
-expTopBar.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
-expTopBar.BorderSizePixel = 1
-expTopBar.BorderColor3 = Color3.fromRGB(28, 28, 28)
+local topBar = Instance.new("Frame", mainPanel)
+topBar.Size = UDim2.new(1, 0, 0, 28)
+topBar.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
+topBar.BorderSizePixel = 0
 
-local expTitle = Instance.new("TextLabel", expTopBar)
-expTitle.Size = UDim2.new(0, 90, 1, 0)
-expTitle.Position = UDim2.new(0, 8, 0, 0)
-expTitle.BackgroundTransparency = 1
-expTitle.Text = "Explorer"
-expTitle.TextColor3 = Color3.fromRGB(235, 235, 235)
-expTitle.Font = Enum.Font.SourceSansBold
-expTitle.TextSize = 14
-expTitle.TextXAlignment = Enum.TextXAlignment.Left
-
-local function makeTopAction(txt, x, col)
-	local b = Instance.new("TextButton", expTopBar)
-	b.Size = UDim2.new(0, 20, 0, 20)
-	b.Position = UDim2.new(1, x, 0, 2)
-	b.BackgroundTransparency = 1
+local function makeTopBtn(txt, x, w)
+	local b = Instance.new("TextButton", topBar)
+	b.Size = UDim2.new(0, w, 0, 22)
+	b.Position = UDim2.new(0, x, 0, 3)
+	b.BackgroundColor3 = Color3.fromRGB(62, 62, 62)
+	b.BorderSizePixel = 0
 	b.Text = txt
-	b.TextColor3 = col
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 13
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.Font = Enum.Font.SourceSansBold
+	b.TextSize = 12
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 3)
 	return b
 end
 
-local topAddBtn   = makeTopAction("+", -112, Color3.fromRGB(255, 215, 75))
-local topCloneBtn = makeTopAction("C", -90, Color3.fromRGB(130, 215, 255))
-local topPasteBtn = makeTopAction("P", -68, Color3.fromRGB(145, 235, 165))
-local topRefBtn   = makeTopAction("R", -46, Color3.fromRGB(210, 210, 210))
-local topCloseBtn = makeTopAction("X", -24, Color3.fromRGB(235, 85, 85))
-topCloseBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
+local topAddBtn   = makeTopBtn("+ Add", 6, 48)
+local topCloneBtn = makeTopBtn("Clone", 58, 52)
+local topPasteBtn = makeTopBtn("Paste", 114, 52)
+local topRefBtn   = makeTopBtn("Refresh", 170, 62)
 
 local filterWorkspaceBox = Instance.new("TextBox", mainPanel)
-filterWorkspaceBox.Size = UDim2.new(1, 0, 0, 22)
-filterWorkspaceBox.Position = UDim2.new(0, 0, 0, 24)
-filterWorkspaceBox.BackgroundColor3 = Color3.fromRGB(54, 54, 54)
+filterWorkspaceBox.Size = UDim2.new(1, -12, 0, 22)
+filterWorkspaceBox.Position = UDim2.new(0, 6, 0, 32)
+filterWorkspaceBox.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
 filterWorkspaceBox.BorderSizePixel = 1
-filterWorkspaceBox.BorderColor3 = Color3.fromRGB(30, 30, 30)
+filterWorkspaceBox.BorderColor3 = Color3.fromRGB(56, 56, 56)
+filterWorkspaceBox.PlaceholderText = "Filter explorer..."
 filterWorkspaceBox.Text = ""
-filterWorkspaceBox.PlaceholderText = "  Filter Workspace"
-filterWorkspaceBox.PlaceholderColor3 = Color3.fromRGB(175, 175, 175)
-filterWorkspaceBox.TextColor3 = Color3.fromRGB(235, 235, 235)
+filterWorkspaceBox.TextColor3 = Color3.new(1, 1, 1)
 filterWorkspaceBox.Font = Enum.Font.SourceSans
 filterWorkspaceBox.TextSize = 13
-filterWorkspaceBox.TextXAlignment = Enum.TextXAlignment.Left
 filterWorkspaceBox.ClearTextOnFocus = false
 
 local treeScroll = Instance.new("ScrollingFrame", mainPanel)
-treeScroll.Size = UDim2.new(1, 0, 0, 238)
-treeScroll.Position = UDim2.new(0, 0, 0, 46)
-treeScroll.BackgroundColor3 = Color3.fromRGB(43, 43, 43)
-treeScroll.BackgroundTransparency = 0.15
-treeScroll.BorderSizePixel = 0
+treeScroll.Size = UDim2.new(1, -12, 0, 235)
+treeScroll.Position = UDim2.new(0, 6, 0, 58)
+treeScroll.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+treeScroll.BorderSizePixel = 1
+treeScroll.BorderColor3 = Color3.fromRGB(56, 56, 56)
 treeScroll.ScrollBarThickness = 6
-treeScroll.ScrollBarImageColor3 = Color3.fromRGB(120, 120, 120)
+treeScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 
-local insertMenu = Instance.new("Frame", mainPanel)
-insertMenu.Size = UDim2.new(0, 165, 0, 150)
-insertMenu.Position = UDim2.new(1, -170, 0, 26)
-insertMenu.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
-insertMenu.BorderSizePixel = 1
-insertMenu.BorderColor3 = Color3.fromRGB(24, 24, 24)
-insertMenu.Visible = false
-insertMenu.ZIndex = 15
-
-local insertClasses = { "Folder", "StringValue", "NumberValue", "IntValue", "BoolValue", "Part" }
-for idx, clsName in ipairs(insertClasses) do
-	local itemBtn = Instance.new("TextButton", insertMenu)
-	itemBtn.Size = UDim2.new(1, -4, 0, 23)
-	itemBtn.Position = UDim2.new(0, 2, 0, (idx - 1) * 24 + 3)
-	itemBtn.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
-	itemBtn.BorderSizePixel = 0
-	itemBtn.Text = "  + " .. clsName
-	itemBtn.TextColor3 = Color3.fromRGB(235, 235, 235)
-	itemBtn.Font = Enum.Font.SourceSans
-	itemBtn.TextSize = 13
-	itemBtn.TextXAlignment = Enum.TextXAlignment.Left
-	itemBtn.ZIndex = 16
-	itemBtn.MouseEnter:Connect(function() itemBtn.BackgroundColor3 = Color3.fromRGB(11, 90, 175) end)
-	itemBtn.MouseLeave:Connect(function() itemBtn.BackgroundColor3 = Color3.fromRGB(48, 48, 48) end)
-	itemBtn.MouseButton1Click:Connect(function()
-		insertMenu.Visible = false
-		if _G.__ClassicDexInsert then _G.__ClassicDexInsert(clsName) end
-	end)
-end
-
-local propTopBar = Instance.new("Frame", mainPanel)
-propTopBar.Size = UDim2.new(1, 0, 0, 22)
-propTopBar.Position = UDim2.new(0, 0, 0, 284)
-propTopBar.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
-propTopBar.BorderSizePixel = 1
-propTopBar.BorderColor3 = Color3.fromRGB(28, 28, 28)
-
-local propHeaderLbl = Instance.new("TextLabel", propTopBar)
-propHeaderLbl.Size = UDim2.new(1, -12, 1, 0)
-propHeaderLbl.Position = UDim2.new(0, 8, 0, 0)
-propHeaderLbl.BackgroundTransparency = 1
+local propHeaderLbl = Instance.new("TextLabel", mainPanel)
+propHeaderLbl.Size = UDim2.new(1, -12, 0, 22)
+propHeaderLbl.Position = UDim2.new(0, 6, 0, 298)
+propHeaderLbl.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
+propHeaderLbl.BorderSizePixel = 0
 propHeaderLbl.Text = "Properties"
-propHeaderLbl.TextColor3 = Color3.fromRGB(235, 235, 235)
+propHeaderLbl.TextColor3 = Color3.new(1, 1, 1)
 propHeaderLbl.Font = Enum.Font.SourceSansBold
 propHeaderLbl.TextSize = 13
 propHeaderLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local searchPropBox = Instance.new("TextBox", mainPanel)
-searchPropBox.Size = UDim2.new(1, 0, 0, 22)
-searchPropBox.Position = UDim2.new(0, 0, 0, 306)
-searchPropBox.BackgroundColor3 = Color3.fromRGB(54, 54, 54)
+searchPropBox.Size = UDim2.new(1, -12, 0, 22)
+searchPropBox.Position = UDim2.new(0, 6, 0, 323)
+searchPropBox.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
 searchPropBox.BorderSizePixel = 1
-searchPropBox.BorderColor3 = Color3.fromRGB(30, 30, 30)
+searchPropBox.BorderColor3 = Color3.fromRGB(56, 56, 56)
+searchPropBox.PlaceholderText = "Filter properties..."
 searchPropBox.Text = ""
-searchPropBox.PlaceholderText = "  Search Properties"
-searchPropBox.PlaceholderColor3 = Color3.fromRGB(175, 175, 175)
-searchPropBox.TextColor3 = Color3.fromRGB(235, 235, 235)
+searchPropBox.TextColor3 = Color3.new(1, 1, 1)
 searchPropBox.Font = Enum.Font.SourceSans
 searchPropBox.TextSize = 13
-searchPropBox.TextXAlignment = Enum.TextXAlignment.Left
 searchPropBox.ClearTextOnFocus = false
 
 local propScroll = Instance.new("ScrollingFrame", mainPanel)
-propScroll.Size = UDim2.new(1, 0, 1, -362)
-propScroll.Position = UDim2.new(0, 0, 0, 328)
-propScroll.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
-propScroll.BackgroundTransparency = 0.1
-propScroll.BorderSizePixel = 0
+propScroll.Size = UDim2.new(1, -12, 1, -386)
+propScroll.Position = UDim2.new(0, 6, 0, 349)
+propScroll.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+propScroll.BorderSizePixel = 1
+propScroll.BorderColor3 = Color3.fromRGB(56, 56, 56)
 propScroll.ScrollBarThickness = 6
-propScroll.ScrollBarImageColor3 = Color3.fromRGB(120, 120, 120)
+propScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 
 local footer = Instance.new("Frame", mainPanel)
 footer.Size = UDim2.new(1, 0, 0, 34)
 footer.Position = UDim2.new(0, 0, 1, -34)
-footer.BackgroundColor3 = Color3.fromRGB(34, 38, 46)
-footer.BorderSizePixel = 1
-footer.BorderColor3 = Color3.fromRGB(22, 26, 32)
+footer.BackgroundColor3 = Color3.fromRGB(44, 44, 44)
+footer.BorderSizePixel = 0
 
 local statusLbl = Instance.new("TextLabel", footer)
-statusLbl.Size = UDim2.new(1, -158, 1, 0)
-statusLbl.Position = UDim2.new(0, 6, 0, 0)
+statusLbl.Size = UDim2.new(1, -162, 1, 0)
+statusLbl.Position = UDim2.new(0, 8, 0, 0)
 statusLbl.BackgroundTransparency = 1
 statusLbl.Text = "Ready (0 queued)"
-statusLbl.TextColor3 = Color3.fromRGB(195, 215, 235)
+statusLbl.TextColor3 = Color3.fromRGB(215, 215, 215)
 statusLbl.Font = Enum.Font.SourceSans
 statusLbl.TextSize = 12
 statusLbl.TextXAlignment = Enum.TextXAlignment.Left
 statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
 
+local insertMenu = Instance.new("Frame", mainPanel)
+insertMenu.Size = UDim2.new(0, 130, 0, 112)
+insertMenu.Position = UDim2.new(0, 6, 0, 30)
+insertMenu.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+insertMenu.BorderSizePixel = 1
+insertMenu.BorderColor3 = Color3.fromRGB(70, 70, 70)
+insertMenu.Visible = false
+insertMenu.ZIndex = 10
+
+local insertClasses = { "Folder", "Part", "StringValue", "IntValue" }
+for idx, clsName in ipairs(insertClasses) do
+	local item = Instance.new("TextButton", insertMenu)
+	item.Size = UDim2.new(1, -4, 0, 24)
+	item.Position = UDim2.new(0, 2, 0, 2 + (idx - 1) * 27)
+	item.BackgroundColor3 = Color3.fromRGB(56, 56, 56)
+	item.BorderSizePixel = 0
+	item.Text = clsName
+	item.TextColor3 = Color3.new(1, 1, 1)
+	item.Font = Enum.Font.SourceSans
+	item.TextSize = 13
+	item.ZIndex = 11
+	item.MouseButton1Click:Connect(function()
+		insertMenu.Visible = false
+		if _G.__ClassicDexInsert then _G.__ClassicDexInsert(clsName) end
+	end)
+end
+
 local btnClearQ = Instance.new("TextButton", footer)
-btnClearQ.Size = UDim2.new(0, 42, 0, 24)
+btnClearQ.Size = UDim2.new(0, 46, 0, 24)
 btnClearQ.Position = UDim2.new(1, -150, 0, 5)
 btnClearQ.BackgroundColor3 = Color3.fromRGB(145, 55, 55)
 btnClearQ.BorderSizePixel = 0
@@ -416,6 +412,7 @@ scriptBox.MultiLine = true
 scriptBox.TextWrapped = true
 scriptBox.TextEditable = false
 scriptBox.ClearTextOnFocus = false
+
 local expandedNodes = {
 	[Players] = true,
 	[player] = true,
@@ -496,6 +493,7 @@ local function renderPropertiesGrid(inst)
 
 	if not inst or (not inst.Parent and inst ~= game) then
 		propHeaderLbl.Text = "Properties"
+		propScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 		return
 	end
 
@@ -614,14 +612,23 @@ local function renderPropertiesGrid(inst)
 			local vType = typeof(val)
 			if vType == "boolean" then
 				addBoolRow(prop, val, false, function(newBool)
-					local rec = { path = makePortablePath(inst), prop = prop, valType = "boolean", val = tostring(newBool) }
-					table.insert(pendingEdits, rec)
+					local pathSnap = makePortablePath(inst)
+					local okSet, errSet = pcall(function() inst[prop] = newBool end)
+					table.insert(pendingEdits, { path = pathSnap, prop = prop, valType = "boolean", val = tostring(newBool) })
+					statusLbl.Text = okSet and ("Set " .. prop) or ("Queued/blocked " .. prop .. ": " .. tostring(errSet))
 					updateStatus()
 				end)
 			else
 				addTextRow(prop, formatValueForDisplay(val), false, function(newRaw)
-					local rec = { path = makePortablePath(inst), prop = prop, valType = vType, val = newRaw }
-					table.insert(pendingEdits, rec)
+					local pathSnap = makePortablePath(inst)
+					local enumRef = (vType == "EnumItem") and val.EnumType or nil
+					local parsed = parseTypedValue(newRaw, vType, enumRef)
+					local okSet, errSet = pcall(function() inst[prop] = parsed end)
+					table.insert(pendingEdits, { path = pathSnap, prop = prop, valType = vType, val = newRaw })
+					statusLbl.Text = okSet and ("Set " .. prop) or ("Queued/blocked " .. prop .. ": " .. tostring(errSet))
+					if okSet and prop == "Name" then
+						propHeaderLbl.Text = string.format("Properties - %s \"%s\"", inst.ClassName, inst.Name)
+					end
 					updateStatus()
 				end)
 			end
@@ -635,14 +642,18 @@ local function renderPropertiesGrid(inst)
 			local aType = typeof(v)
 			if aType == "boolean" then
 				addBoolRow("[Attr] " .. aName, v, false, function(newBool)
-					local rec = { path = makePortablePath(inst), name = aName, valType = "boolean", val = tostring(newBool) }
-					table.insert(pendingAttrs, rec)
+					local pathSnap = makePortablePath(inst)
+					local okSet, errSet = pcall(function() inst:SetAttribute(aName, newBool) end)
+					table.insert(pendingAttrs, { path = pathSnap, name = aName, valType = "boolean", val = tostring(newBool) })
+					statusLbl.Text = okSet and ("Set attr " .. aName) or ("Queued/blocked attr " .. aName .. ": " .. tostring(errSet))
 					updateStatus()
 				end)
 			else
 				addTextRow("[Attr] " .. aName, formatValueForDisplay(v), false, function(newRaw)
-					local rec = { path = makePortablePath(inst), name = aName, valType = aType, val = newRaw }
-					table.insert(pendingAttrs, rec)
+					local pathSnap = makePortablePath(inst)
+					local okSet, errSet = pcall(function() inst:SetAttribute(aName, parseTypedValue(newRaw, aType)) end)
+					table.insert(pendingAttrs, { path = pathSnap, name = aName, valType = aType, val = newRaw })
+					statusLbl.Text = okSet and ("Set attr " .. aName) or ("Queued/blocked attr " .. aName .. ": " .. tostring(errSet))
 					updateStatus()
 				end)
 			end
@@ -656,8 +667,10 @@ local function renderPropertiesGrid(inst)
 			v = string.gsub(v, "^%s*(.-)%s*$", "%1")
 			local aType = (string.lower(v) == "true" or string.lower(v) == "false") and "boolean"
 				or (tonumber(v) ~= nil and "number" or "string")
-			local rec = { path = makePortablePath(inst), name = k, valType = aType, val = v }
-			table.insert(pendingAttrs, rec)
+			local pathSnap = makePortablePath(inst)
+			local okSet, errSet = pcall(function() inst:SetAttribute(k, parseTypedValue(v, aType)) end)
+			table.insert(pendingAttrs, { path = pathSnap, name = k, valType = aType, val = v })
+			statusLbl.Text = okSet and ("Added attr " .. k) or ("Queued/blocked attr " .. k .. ": " .. tostring(errSet))
 			updateStatus()
 			renderPropertiesGrid(inst)
 		end
@@ -665,6 +678,7 @@ local function renderPropertiesGrid(inst)
 
 	propScroll.CanvasSize = UDim2.new(0, 0, 0, y + 6)
 end
+
 local function rebuildExplorerTree()
 	for _, ch in ipairs(treeScroll:GetChildren()) do
 		if ch:IsA("TextButton") then ch:Destroy() end
@@ -783,9 +797,31 @@ _G.__ClassicDexInsert = function(clsName)
 		statusLbl.Text = "Select parent folder first"
 		return
 	end
-	local objName = clsName .. "_" .. tostring(#selectedInstance:GetChildren() + 1)
-	local rec = { parentPath = makePortablePath(selectedInstance), className = clsName, name = objName }
-	table.insert(pendingCreates, rec)
+	local targetParent = selectedInstance
+	local pathBefore = makePortablePath(targetParent)
+	local objName = clsName .. "_" .. tostring(#targetParent:GetChildren() + 1)
+
+	local ok, created = pcall(function()
+		local inst = Instance.new(clsName)
+		inst.Name = objName
+		if inst:IsA("BasePart") then
+			inst.Anchored = true
+			inst.Size = Vector3.new(4, 1, 4)
+		end
+		inst.Parent = targetParent
+		return inst
+	end)
+
+	if not ok or not created or created.Parent ~= targetParent then
+		statusLbl.Text = "Insert failed: " .. tostring(created)
+		return
+	end
+
+	expandedNodes[targetParent] = true
+	selectedInstance = created
+	table.insert(pendingCreates, { parentPath = pathBefore, className = clsName, name = created.Name })
+	rebuildExplorerTree()
+	renderPropertiesGrid(selectedInstance)
 	updateStatus()
 end
 
@@ -794,13 +830,20 @@ local function triggerClone()
 		statusLbl.Text = "Select item to clone"
 		return
 	end
+	pcall(function() selectedInstance.Archivable = true end)
+	local okTest, testClone = pcall(function() return selectedInstance:Clone() end)
+	if not okTest or not testClone then
+		statusLbl.Text = "Cannot clone: " .. tostring(testClone)
+		return
+	end
+	testClone:Destroy()
 	clipboardSourceInst = selectedInstance
-	statusLbl.Text = "Cloned: " .. selectedInstance.Name
+	statusLbl.Text = "Copied: " .. selectedInstance.Name
 end
 
 local function triggerPasteInto()
 	if not clipboardSourceInst or not clipboardSourceInst.Parent then
-		statusLbl.Text = "Clone an item first"
+		statusLbl.Text = "Copy an item first"
 		return
 	end
 	if not selectedInstance or selectedInstance == game then
@@ -811,8 +854,31 @@ local function triggerPasteInto()
 		statusLbl.Text = "Cannot paste into self"
 		return
 	end
-	local rec = { sourcePath = makePortablePath(clipboardSourceInst), destParentPath = makePortablePath(selectedInstance), newName = clipboardSourceInst.Name }
-	table.insert(pendingClones, rec)
+
+	local srcPath = makePortablePath(clipboardSourceInst)
+	local dstPath = makePortablePath(selectedInstance)
+
+	local ok, copy = pcall(function()
+		clipboardSourceInst.Archivable = true
+		local c = clipboardSourceInst:Clone()
+		c.Parent = selectedInstance
+		return c
+	end)
+
+	if not ok or not copy or copy.Parent ~= selectedInstance then
+		statusLbl.Text = "Paste failed: " .. tostring(copy)
+		return
+	end
+
+	expandedNodes[selectedInstance] = true
+	selectedInstance = copy
+	table.insert(pendingClones, {
+		sourcePath = srcPath,
+		destParentPath = dstPath,
+		newName = copy.Name,
+	})
+	rebuildExplorerTree()
+	renderPropertiesGrid(selectedInstance)
 	updateStatus()
 end
 
@@ -892,7 +958,6 @@ btnRejoin.MouseButton1Click:Connect(function()
 		statusLbl.Text = "No queue_on_teleport()"
 		return
 	end
-
 	writefile(PATCH_FILE, HttpService:JSONEncode({
 		edits = pendingEdits,
 		attrs = pendingAttrs,
@@ -900,7 +965,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 		clones = pendingClones,
 	}))
 
-	local headerLine = 'local patchFile = "' .. PATCH_FILE .. '"\n'
+	local headerLine = string.format("local patchFile = %q\n", PATCH_FILE)
 	local bodyCode = [=[
 		local HttpService = game:GetService("HttpService")
 		local Players = game:GetService("Players")
@@ -1030,7 +1095,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 			oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 				local method = getnamecallmethod()
 				if not checkcaller() and method == "GetAttribute" and spoofedAttrs[self] then
-					local attrKey = ...
+					local attrKey = select(1, ...)
 					if spoofedAttrs[self][attrKey] ~= nil then
 						return spoofedAttrs[self][attrKey]
 					end
@@ -1050,7 +1115,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 	statusLbl.Text = "Queued hook! Rejoining..."
 	task.wait(0.25)
 
-	if #Players:GetPlayers() <= 1 then
+	if #Players:GetPlayers() <= 1 or game.JobId == "" then
 		TeleportService:Teleport(game.PlaceId, player)
 	else
 		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
