@@ -50,23 +50,6 @@ local pendingAttrs = {}
 local pendingClones = {}
 local clipboardSourceInst = nil
 
-local function resolvePath(fullPath)
-	if type(fullPath) ~= "string" or fullPath == "" then return nil end
-	local segs = string.split(fullPath, ".")
-	local curr = game
-	for i, seg in ipairs(segs) do
-		if seg == "" then return nil end
-		if i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
-			curr = player
-		else
-			local ok, found = pcall(function() return curr:FindFirstChild(seg) end)
-			curr = ok and found or nil
-		end
-		if not curr then return nil end
-	end
-	return curr
-end
-
 local function makePortablePath(inst)
 	if not inst then return "" end
 	if inst == player then return "Players.__LOCALPLAYER__" end
@@ -91,28 +74,22 @@ local function parseTypedValue(rawStr, valType, enumTypeRef)
 		return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
 	elseif valType == "Color3" then
 		local r, g, b = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
-		r = tonumber(r) or 255
-		g = tonumber(g) or 255
-		b = tonumber(b) or 255
+		r, g, b = tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255
 		if r <= 1 and g <= 1 and b <= 1 and string.find(rawStr, "%.") then
 			return Color3.new(math.clamp(r, 0, 1), math.clamp(g, 0, 1), math.clamp(b, 0, 1))
 		end
 		return Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255))
 	elseif valType == "BrickColor" then
 		local okBc, bc = pcall(function() return BrickColor.new(rawStr) end)
-		if okBc and bc then return bc end
-		return BrickColor.Gray()
+		return (okBc and bc) or BrickColor.Gray()
 	elseif valType == "CFrame" then
 		local nums = {}
 		for n in string.gmatch(rawStr, "[%-%d%.]+") do
 			nums[#nums + 1] = tonumber(n)
 			if #nums == 12 then break end
 		end
-		if #nums == 12 then
-			return CFrame.new(table.unpack(nums))
-		elseif #nums >= 3 then
-			return CFrame.new(nums[1], nums[2], nums[3])
-		end
+		if #nums == 12 then return CFrame.new(table.unpack(nums))
+		elseif #nums >= 3 then return CFrame.new(nums[1], nums[2], nums[3]) end
 	elseif valType == "UDim2" then
 		local xs, xo, ys, yo = string.match(rawStr, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 		return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
@@ -126,15 +103,10 @@ end
 
 local function formatValueForDisplay(val)
 	local t = typeof(val)
-	if t == "Vector3" then
-		return string.format("%.2f, %.2f, %.2f", val.X, val.Y, val.Z)
-	elseif t == "Color3" then
-		return string.format("%d, %d, %d", math.floor(val.R * 255 + 0.5), math.floor(val.G * 255 + 0.5), math.floor(val.B * 255 + 0.5))
-	elseif t == "UDim2" then
-		return string.format("%.2f, %d, %.2f, %d", val.X.Scale, val.X.Offset, val.Y.Scale, val.Y.Offset)
-	elseif t == "EnumItem" then
-		return val.Name
-	end
+	if t == "Vector3" then return string.format("%.2f, %.2f, %.2f", val.X, val.Y, val.Z)
+	elseif t == "Color3" then return string.format("%d, %d, %d", math.floor(val.R * 255 + 0.5), math.floor(val.G * 255 + 0.5), math.floor(val.B * 255 + 0.5))
+	elseif t == "UDim2" then return string.format("%.2f, %d, %.2f, %d", val.X.Scale, val.X.Offset, val.Y.Scale, val.Y.Offset)
+	elseif t == "EnumItem" then return val.Name end
 	return tostring(val)
 end
 
@@ -157,7 +129,6 @@ gui.Name = "ClassicDexRejoinGui"
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = uiRoot
-
 local rootHolder = Instance.new("Frame")
 rootHolder.Size = UDim2.new(0, 345, 0, 580)
 rootHolder.Position = UDim2.new(1, -355, 0.5, -290)
@@ -203,7 +174,6 @@ local sideScriptBtn = makeSideIcon("S", 148, Color3.fromRGB(190, 145, 255))
 local sideDelBtn    = makeSideIcon("D", 178, Color3.fromRGB(245, 110, 110))
 local sideHideBtn   = makeSideIcon(">", 214, Color3.fromRGB(200, 200, 200))
 
--- Main UI bridge
 local mainPanel = Instance.new("Frame", rootHolder)
 mainPanel.Size = UDim2.new(1, -34, 1, 0)
 mainPanel.Position = UDim2.new(0, 34, 0, 0)
@@ -412,7 +382,6 @@ scriptBox.MultiLine = true
 scriptBox.TextWrapped = true
 scriptBox.TextEditable = false
 scriptBox.ClearTextOnFocus = false
-
 local expandedNodes = {
 	[Players] = true,
 	[player] = true,
@@ -634,7 +603,6 @@ local function renderPropertiesGrid(inst)
 			end
 		end
 	end
-
 	local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
 	if okAttr and attrs then
 		for k, v in pairs(attrs) do
@@ -824,7 +792,6 @@ _G.__ClassicDexInsert = function(clsName)
 	renderPropertiesGrid(selectedInstance)
 	updateStatus()
 end
-
 local function triggerClone()
 	if not selectedInstance or selectedInstance == game then
 		statusLbl.Text = "Select item to clone"
@@ -958,6 +925,7 @@ btnRejoin.MouseButton1Click:Connect(function()
 		statusLbl.Text = "No queue_on_teleport()"
 		return
 	end
+
 	writefile(PATCH_FILE, HttpService:JSONEncode({
 		edits = pendingEdits,
 		attrs = pendingAttrs,
@@ -967,22 +935,61 @@ btnRejoin.MouseButton1Click:Connect(function()
 
 	local headerLine = string.format("local patchFile = %q\n", PATCH_FILE)
 	local bodyCode = [=[
+		if not game:IsLoaded() then
+			pcall(function() game.Loaded:Wait() end)
+		end
+
 		local HttpService = game:GetService("HttpService")
 		local Players = game:GetService("Players")
+
+		local lp = Players.LocalPlayer
+		while not lp do
+			task.wait(0.05)
+			lp = Players.LocalPlayer
+		end
 
 		if not (isfile and readfile and isfile(patchFile)) then return end
 		local ok, data = pcall(function() return HttpService:JSONDecode(readfile(patchFile)) end)
 		if not ok or type(data) ~= "table" then return end
 
-		local function resolve(fullPath)
+		local SERVICE_ALIASES = {
+			Workspace = workspace,
+			Players = Players,
+			Lighting = game:GetService("Lighting"),
+			ReplicatedFirst = game:GetService("ReplicatedFirst"),
+			ReplicatedStorage = game:GetService("ReplicatedStorage"),
+			StarterGui = game:GetService("StarterGui"),
+			StarterPack = game:GetService("StarterPack"),
+			StarterPlayer = game:GetService("StarterPlayer"),
+			Teams = game:GetService("Teams"),
+			SoundService = game:GetService("SoundService"),
+		}
+
+		local function resolve(fullPath, waitTimeout)
+			if type(fullPath) ~= "string" or fullPath == "" then return nil end
 			local segs = string.split(fullPath, ".")
 			local curr = game
 			for i, seg in ipairs(segs) do
-				if i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
-					curr = Players.LocalPlayer
+				if i == 1 then
+					local found = curr:FindFirstChild(seg)
+					if not found then
+						if SERVICE_ALIASES[seg] then
+							found = SERVICE_ALIASES[seg]
+						else
+							local okS, srv = pcall(function() return game:GetService(seg) end)
+							if okS and srv then found = srv end
+						end
+					end
+					curr = found
+				elseif i == 2 and segs[1] == "Players" and seg == "__LOCALPLAYER__" then
+					curr = lp
 				else
 					local okF, f = pcall(function() return curr:FindFirstChild(seg) end)
-					curr = okF and f or nil
+					if (not okF or not f) and waitTimeout and waitTimeout > 0 then
+						local okW, wf = pcall(function() return curr:WaitForChild(seg, waitTimeout) end)
+						f = okW and wf or nil
+					end
+					curr = f
 				end
 				if not curr then return nil end
 			end
@@ -990,16 +997,32 @@ btnRejoin.MouseButton1Click:Connect(function()
 		end
 
 		local function parseVal(raw, t, enumRef)
-			if t == "boolean" then return (string.lower(raw) == "true" or raw == "1")
-			elseif t == "number" then return tonumber(raw) or 0
+			raw = tostring(raw or "")
+			if t == "boolean" then
+				return (string.lower(raw) == "true" or raw == "1")
+			elseif t == "number" then
+				return tonumber(raw) or 0
 			elseif t == "Vector3" then
 				local x, y, z = string.match(raw, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 				return Vector3.new(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
 			elseif t == "Color3" then
 				local r, g, b = string.match(raw, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 				r, g, b = tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255
-				if r <= 1 and g <= 1 and b <= 1 and string.find(raw, "%.") then return Color3.new(r, g, b) end
-				return Color3.fromRGB(r, g, b)
+				if r <= 1 and g <= 1 and b <= 1 and string.find(raw, "%.") then
+					return Color3.new(math.clamp(r, 0, 1), math.clamp(g, 0, 1), math.clamp(b, 0, 1))
+				end
+				return Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255))
+			elseif t == "BrickColor" then
+				local okBc, bc = pcall(function() return BrickColor.new(raw) end)
+				return (okBc and bc) or BrickColor.Gray()
+			elseif t == "CFrame" then
+				local nums = {}
+				for n in string.gmatch(raw, "[%-%d%.]+") do
+					nums[#nums + 1] = tonumber(n)
+					if #nums == 12 then break end
+				end
+				if #nums == 12 then return CFrame.new(table.unpack(nums))
+				elseif #nums >= 3 then return CFrame.new(nums[1], nums[2], nums[3]) end
 			elseif t == "UDim2" then
 				local xs, xo, ys, yo = string.match(raw, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
 				return UDim2.new(tonumber(xs) or 0, tonumber(xo) or 0, tonumber(ys) or 0, tonumber(yo) or 0)
@@ -1013,32 +1036,28 @@ btnRejoin.MouseButton1Click:Connect(function()
 
 		local spoofedProps = {}
 		local spoofedAttrs = {}
-
-		local function isProtectedServerFolder(pathStr)
-			local low = string.lower(pathStr)
-			return string.find(low, "^players%.") ~= nil or string.find(low, "savedata") ~= nil or string.find(low, "leaderstats") ~= nil
-		end
-
 		local doneClones = {}
-		local function syncTargets()
+
+		local function syncTargets(waitSec)
 			for _, cr in ipairs(data.creates or {}) do
-				if not isProtectedServerFolder(cr.parentPath) then
-					local p = resolve(cr.parentPath)
-					if p and not p:FindFirstChild(cr.name) then
-						pcall(function()
-							local inst = Instance.new(cr.className)
-							inst.Name = cr.name
-							if inst:IsA("BasePart") then inst.Anchored = true; inst.Size = Vector3.new(4, 1, 4) end
-							inst.Parent = p
-						end)
-					end
+				local p = resolve(cr.parentPath, waitSec)
+				if p and not p:FindFirstChild(cr.name) then
+					pcall(function()
+						local inst = Instance.new(cr.className)
+						inst.Name = cr.name
+						if inst:IsA("BasePart") then
+							inst.Anchored = true
+							inst.Size = Vector3.new(4, 1, 4)
+						end
+						inst.Parent = p
+					end)
 				end
 			end
 
 			for idx, cl in ipairs(data.clones or {}) do
-				if not doneClones[idx] and not isProtectedServerFolder(cl.destParentPath) then
-					local src = resolve(cl.sourcePath)
-					local dst = resolve(cl.destParentPath)
+				if not doneClones[idx] then
+					local src = resolve(cl.sourcePath, waitSec)
+					local dst = resolve(cl.destParentPath, waitSec)
 					if src and dst then
 						pcall(function()
 							src.Archivable = true
@@ -1054,30 +1073,26 @@ btnRejoin.MouseButton1Click:Connect(function()
 			end
 
 			for _, at in ipairs(data.attrs or {}) do
-				local obj = resolve(at.path)
+				local obj = resolve(at.path, waitSec)
 				if obj then
 					local parsed = parseVal(at.val, at.valType)
-					if isProtectedServerFolder(at.path) and hookmetamethod then
-						spoofedAttrs[obj] = spoofedAttrs[obj] or {}
-						spoofedAttrs[obj][at.name] = parsed
-					else
-						pcall(function() obj:SetAttribute(at.name, parsed) end)
-					end
+					pcall(function() obj:SetAttribute(at.name, parsed) end)
+					spoofedAttrs[obj] = spoofedAttrs[obj] or {}
+					spoofedAttrs[obj][at.name] = parsed
 				end
 			end
 
 			for _, ed in ipairs(data.edits or {}) do
-				local obj = resolve(ed.path)
+				local obj = resolve(ed.path, waitSec)
 				if obj then
 					local enumRef = nil
-					if ed.valType == "EnumItem" then pcall(function() enumRef = obj[ed.prop].EnumType end) end
-					local parsed = parseVal(ed.val, ed.valType, enumRef)
-					if isProtectedServerFolder(ed.path) and hookmetamethod then
-						spoofedProps[obj] = spoofedProps[obj] or {}
-						spoofedProps[obj][ed.prop] = parsed
-					else
-						pcall(function() obj[ed.prop] = parsed end)
+					if ed.valType == "EnumItem" then
+						pcall(function() enumRef = obj[ed.prop].EnumType end)
 					end
+					local parsed = parseVal(ed.val, ed.valType, enumRef)
+					pcall(function() obj[ed.prop] = parsed end)
+					spoofedProps[obj] = spoofedProps[obj] or {}
+					spoofedProps[obj][ed.prop] = parsed
 				end
 			end
 		end
@@ -1104,15 +1119,45 @@ btnRejoin.MouseButton1Click:Connect(function()
 			end)
 		end
 
-		syncTargets()
-		game.DescendantAdded:Connect(syncTargets)
+		syncTargets(3)
+
+		pcall(function()
+			local sg = Instance.new("ScreenGui")
+			sg.Name = "DexRejoinNotice"
+			sg.ResetOnSpawn = false
+			sg.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+			local lbl = Instance.new("TextLabel", sg)
+			lbl.Size = UDim2.new(0, 250, 0, 28)
+			lbl.Position = UDim2.new(1, -260, 1, -38)
+			lbl.BackgroundColor3 = Color3.fromRGB(32, 38, 46)
+			lbl.TextColor3 = Color3.fromRGB(115, 230, 145)
+			lbl.Font = Enum.Font.GothamBold
+			lbl.TextSize = 12
+			lbl.Text = "MiniDex: Applied rejoin patch"
+			Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 5)
+			task.delay(5, function() pcall(function() sg:Destroy() end) end)
+		end)
+
+		local pendingSync = false
+		game.DescendantAdded:Connect(function()
+			if pendingSync then return end
+			pendingSync = true
+			task.defer(function()
+				syncTargets(0)
+				pendingSync = false
+			end)
+		end)
+
 		task.spawn(function()
-			for _ = 1, 50 do syncTargets(); task.wait(0.15) end
+			for _ = 1, 80 do
+				task.wait(0.25)
+				syncTargets(0)
+			end
 		end)
 	]=]
 
 	qot(headerLine .. bodyCode)
-	statusLbl.Text = "Queued hook! Rejoining..."
+	statusLbl.Text = "Queued patch! Rejoining..."
 	task.wait(0.25)
 
 	if #Players:GetPlayers() <= 1 or game.JobId == "" then
