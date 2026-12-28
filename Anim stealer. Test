@@ -1,0 +1,856 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+while not player do task.wait() player = Players.LocalPlayer end
+
+local function getUiParent()
+	if gethui then
+		local ok, h = pcall(gethui)
+		if ok and h then return h end
+	end
+	local okCg, cg = pcall(function() return game:GetService("CoreGui") end)
+	return (okCg and cg) or player:WaitForChild("PlayerGui")
+end
+
+local uiRoot = getUiParent()
+local old = uiRoot:FindFirstChild("MoCapStudioGui")
+if old then old:Destroy() end
+
+local SAVE_FOLDER = "MoCap_Recordings"
+if isfolder and makefolder then
+	pcall(function()
+		if not isfolder(SAVE_FOLDER) then makefolder(SAVE_FOLDER) end
+	end)
+end
+
+local targetModel = nil
+local isRecording = false
+local isPlayingSelf = false
+local isViewingWorld = false
+local isViewerPaused = false
+local loopPlayback = true
+local playbackSpeed = 1
+local recordedFrames = {}
+local recordedRigTemplate = nil
+local ghostRig = nil
+local recordConn = nil
+local playConn = nil
+local viewConn = nil
+local viewElapsed = 0
+local followGhostCam = false
+local originalMotorC0 = {}
+local activePlaybackTracks = {}
+
+local function getRigFromObject(obj)
+	if not obj then return nil end
+	local curr = obj
+	while curr and curr ~= workspace do
+		if curr:IsA("Model") and curr:FindFirstChildOfClass("Humanoid") then
+			return curr
+		end
+		curr = curr.Parent
+	end
+	return nil
+end
+
+local function findNearestRig()
+	local char = player.Character
+	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return char end
+	local best, bestDist = nil, math.huge
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		if inst:IsA("Humanoid") and inst.Parent and inst.Parent ~= char and inst.Parent ~= ghostRig then
+			local hrp = inst.Parent:FindFirstChild("HumanoidRootPart") or inst.Parent.PrimaryPart
+			if hrp then
+				local d = (hrp.Position - myRoot.Position).Magnitude
+				if d < bestDist then
+					best = inst.Parent
+					bestDist = d
+				end
+			end
+		end
+	end
+	return best or char
+end
+
+local function cloneRigTemplate(model)
+	if not model or not model.Parent then return nil end
+	local prevStates = {}
+	for _, d in ipairs(model:GetDescendants()) do
+		prevStates[d] = d.Archivable
+		pcall(function() d.Archivable = true end)
+	end
+	prevStates[model] = model.Archivable
+	pcall(function() model.Archivable = true end)
+
+	local ok, copy = pcall(function() return model:Clone() end)
+	for inst, wasArch in pairs(prevStates) do
+		pcall(function() inst.Archivable = wasArch end)
+	end
+	if not ok or not copy then return nil end
+
+	for _, d in ipairs(copy:GetDescendants()) do
+		if d:IsA("BaseScript") or d:IsA("Sound") or d:IsA("ForceField") then
+			d:Destroy()
+		elseif d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanTouch = false
+			d.CanQuery = false
+		elseif d:IsA("Humanoid") then
+			d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		end
+	end
+	return copy
+end
+
+local function getPlayingTracks(model)
+	local list = {}
+	if not model then return list end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	local animator = hum and hum:FindFirstChildOfClass("Animator")
+	local source = animator or hum
+	if not source then return list end
+	local ok, tracks = pcall(function() return source:GetPlayingAnimationTracks() end)
+	if ok and tracks then
+		for _, tr in ipairs(tracks) do
+			if tr.IsPlaying and tr.Animation and tr.Animation.AnimationId ~= "" then
+				list[#list + 1] = {
+					id = tr.Animation.AnimationId,
+					name = tr.Animation.Name,
+					timePos = tr.TimePosition,
+					weight = tr.WeightCurrent,
+					speed = tr.Speed,
+					priority = tr.Priority.Value,
+				}
+			end
+		end
+	end
+	return list
+end
+
+local function capturePose(model)
+	if not model or not model.Parent then return nil end
+	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+	if not root then return nil end
+	local frame = {
+		rootCF = { root.CFrame:GetComponents() },
+		parts = {},
+		motors = {},
+		tracks = getPlayingTracks(model),
+	}
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			frame.parts[desc.Name] = { desc.CFrame:GetComponents() }
+		elseif desc:IsA("Motor6D") then
+			frame.motors[desc.Name] = { desc.Transform:GetComponents() }
+		end
+	end
+	return frame
+end
+
+local function stopAllAnimTracks()
+	for id, tr in pairs(activePlaybackTracks) do
+		pcall(function() tr:Stop(0) end)
+		pcall(function() tr:Destroy() end)
+		activePlaybackTracks[id] = nil
+	end
+end
+
+local function restoreMyMotors()
+	stopAllAnimTracks()
+	local char = player.Character
+	if not char then return end
+	for _, m in ipairs(char:GetDescendants()) do
+		if m:IsA("Motor6D") then
+			m.Transform = CFrame.new()
+			if originalMotorC0[m] then m.C0 = originalMotorC0[m] end
+		end
+	end
+	table.clear(originalMotorC0)
+end
+local gui = Instance.new("ScreenGui")
+gui.Name = "MoCapStudioGui"
+gui.ResetOnSpawn = false
+gui.Parent = uiRoot
+
+local win = Instance.new("Frame", gui)
+win.Size = UDim2.new(0, 310, 0, 520)
+win.Position = UDim2.new(0.5, -155, 0.5, -260)
+win.BackgroundColor3 = Color3.fromRGB(30, 34, 42)
+win.BorderSizePixel = 1
+win.BorderColor3 = Color3.fromRGB(18, 20, 26)
+win.Active = true
+win.Draggable = true
+Instance.new("UICorner", win).CornerRadius = UDim.new(0, 6)
+
+local top = Instance.new("Frame", win)
+top.Size = UDim2.new(1, 0, 0, 28)
+top.BackgroundColor3 = Color3.fromRGB(40, 46, 56)
+top.BorderSizePixel = 0
+
+local title = Instance.new("TextLabel", top)
+title.Size = UDim2.new(1, -32, 1, 0)
+title.Position = UDim2.new(0, 10, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "Motion Capture + Anim Timeline"
+title.TextColor3 = Color3.fromRGB(115, 205, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local closeBtn = Instance.new("TextButton", top)
+closeBtn.Size = UDim2.new(0, 24, 0, 24)
+closeBtn.Position = UDim2.new(1, -26, 0, 2)
+closeBtn.BackgroundTransparency = 1
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(235, 110, 110)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+
+local function makeBtn(txt, x, y, w, h, col)
+	local b = Instance.new("TextButton", win)
+	b.Size = UDim2.new(0, w, 0, h)
+	b.Position = UDim2.new(0, x, 0, y)
+	b.BackgroundColor3 = col
+	b.BorderSizePixel = 0
+	b.Text = txt
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+	return b
+end
+
+local targetLbl = Instance.new("TextLabel", win)
+targetLbl.Size = UDim2.new(1, -20, 0, 20)
+targetLbl.Position = UDim2.new(0, 10, 0, 33)
+targetLbl.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+targetLbl.Text = "Target: None"
+targetLbl.TextColor3 = Color3.fromRGB(230, 230, 230)
+targetLbl.Font = Enum.Font.SourceSansBold
+targetLbl.TextSize = 13
+Instance.new("UICorner", targetLbl).CornerRadius = UDim.new(0, 4)
+
+local tracksLbl = Instance.new("TextLabel", win)
+tracksLbl.Size = UDim2.new(1, -20, 0, 20)
+tracksLbl.Position = UDim2.new(0, 10, 0, 56)
+tracksLbl.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+tracksLbl.Text = "Active Tracks: 0"
+tracksLbl.TextColor3 = Color3.fromRGB(130, 225, 175)
+tracksLbl.Font = Enum.Font.SourceSans
+tracksLbl.TextSize = 12
+tracksLbl.TextTruncate = Enum.TextTruncate.AtEnd
+Instance.new("UICorner", tracksLbl).CornerRadius = UDim.new(0, 4)
+
+local btnSelf    = makeBtn("Target Self", 10, 82, 92, 24, Color3.fromRGB(55, 95, 155))
+local btnNearest = makeBtn("Nearest NPC", 109, 82, 92, 24, Color3.fromRGB(55, 95, 155))
+local btnPick    = makeBtn("Tap/Click", 208, 82, 92, 24, Color3.fromRGB(85, 75, 150))
+
+local btnRec     = makeBtn("Record", 10, 112, 92, 27, Color3.fromRGB(185, 55, 55))
+local btnPlay    = makeBtn("Play on Me", 109, 112, 92, 27, Color3.fromRGB(46, 155, 85))
+local btnView    = makeBtn("World Replay", 208, 112, 92, 27, Color3.fromRGB(35, 135, 195))
+
+local viewerBar = Instance.new("Frame", win)
+viewerBar.Size = UDim2.new(1, -20, 0, 56)
+viewerBar.Position = UDim2.new(0, 10, 0, 145)
+viewerBar.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+viewerBar.BorderSizePixel = 0
+Instance.new("UICorner", viewerBar).CornerRadius = UDim.new(0, 4)
+
+local timelineBg = Instance.new("TextButton", viewerBar)
+timelineBg.Size = UDim2.new(1, -16, 0, 12)
+timelineBg.Position = UDim2.new(0, 8, 0, 8)
+timelineBg.BackgroundColor3 = Color3.fromRGB(45, 52, 64)
+timelineBg.BorderSizePixel = 0
+timelineBg.Text = ""
+timelineBg.AutoButtonColor = false
+Instance.new("UICorner", timelineBg).CornerRadius = UDim.new(0, 4)
+
+local timelineFill = Instance.new("Frame", timelineBg)
+timelineFill.Size = UDim2.new(0, 0, 1, 0)
+timelineFill.BackgroundColor3 = Color3.fromRGB(70, 185, 255)
+timelineFill.BorderSizePixel = 0
+Instance.new("UICorner", timelineFill).CornerRadius = UDim.new(0, 4)
+
+local function makeViewMini(txt, x, w, col)
+	local b = Instance.new("TextButton", viewerBar)
+	b.Size = UDim2.new(0, w, 0, 24)
+	b.Position = UDim2.new(0, x, 0, 26)
+	b.BackgroundColor3 = col
+	b.BorderSizePixel = 0
+	b.Text = txt
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+	return b
+end
+
+local btnPauseView = makeViewMini("Pause", 6, 54, Color3.fromRGB(60, 70, 86))
+local btnSpeedView = makeViewMini("1.0x", 64, 46, Color3.fromRGB(60, 70, 86))
+local btnCamGhost  = makeViewMini("Cam: Free", 114, 72, Color3.fromRGB(60, 70, 86))
+local btnTpGhost   = makeViewMini("TP Ghost", 190, 94, Color3.fromRGB(60, 70, 86))
+local animHeader = Instance.new("TextLabel", win)
+animHeader.Size = UDim2.new(1, -20, 0, 18)
+animHeader.Position = UDim2.new(0, 10, 0, 206)
+animHeader.BackgroundTransparency = 1
+animHeader.Text = "Captured Animations & Timers (Remove Parts):"
+animHeader.TextColor3 = Color3.fromRGB(165, 210, 255)
+animHeader.Font = Enum.Font.GothamBold
+animHeader.TextSize = 11
+animHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+local animTimelineList = Instance.new("ScrollingFrame", win)
+animTimelineList.Size = UDim2.new(1, -20, 0, 88)
+animTimelineList.Position = UDim2.new(0, 10, 0, 225)
+animTimelineList.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+animTimelineList.BorderSizePixel = 0
+animTimelineList.ScrollBarThickness = 5
+Instance.new("UICorner", animTimelineList).CornerRadius = UDim.new(0, 4)
+
+local btnLoop    = makeBtn("Loop: ON", 10, 319, 92, 24, Color3.fromRGB(58, 65, 78))
+local btnClear   = makeBtn("Clear Data", 109, 319, 92, 24, Color3.fromRGB(120, 65, 65))
+local btnRemoveT = makeBtn("Remove Target", 208, 319, 92, 24, Color3.fromRGB(155, 50, 50))
+
+local clipBox = Instance.new("TextBox", win)
+clipBox.Size = UDim2.new(0, 186, 0, 24)
+clipBox.Position = UDim2.new(0, 10, 0, 349)
+clipBox.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+clipBox.PlaceholderText = "Clip name (e.g. combo1)"
+clipBox.Text = ""
+clipBox.TextColor3 = Color3.new(1, 1, 1)
+clipBox.Font = Enum.Font.SourceSans
+clipBox.TextSize = 13
+clipBox.ClearTextOnFocus = false
+Instance.new("UICorner", clipBox).CornerRadius = UDim.new(0, 4)
+
+local btnSave = makeBtn("Save", 202, 349, 46, 24, Color3.fromRGB(45, 125, 185))
+local btnLoad = makeBtn("Load", 254, 349, 46, 24, Color3.fromRGB(45, 125, 185))
+
+local rigList = Instance.new("ScrollingFrame", win)
+rigList.Size = UDim2.new(1, -20, 0, 110)
+rigList.Position = UDim2.new(0, 10, 0, 379)
+rigList.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+rigList.BorderSizePixel = 0
+rigList.ScrollBarThickness = 5
+Instance.new("UICorner", rigList).CornerRadius = UDim.new(0, 4)
+
+local statusLbl = Instance.new("TextLabel", win)
+statusLbl.Size = UDim2.new(1, -20, 0, 20)
+statusLbl.Position = UDim2.new(0, 10, 1, -24)
+statusLbl.BackgroundTransparency = 1
+statusLbl.Text = "Ready (0 frames)"
+statusLbl.TextColor3 = Color3.fromRGB(190, 200, 215)
+statusLbl.Font = Enum.Font.SourceSans
+statusLbl.TextSize = 12
+statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+local function setTarget(rig)
+	targetModel = rig
+	targetLbl.Text = rig and ("Target: " .. rig.Name) or "Target: None"
+end
+
+local function reindexFrameTimes()
+	if #recordedFrames == 0 then return end
+	local baseT = recordedFrames[1].t
+	for i = 1, #recordedFrames do
+		recordedFrames[i].t = math.max(0, recordedFrames[i].t - baseT)
+	end
+end
+
+local refreshCapturedAnimList
+
+local function removeAnimTrackById(animId)
+	for _, frame in ipairs(recordedFrames) do
+		if frame.tracks then
+			for i = #frame.tracks, 1, -1 do
+				if frame.tracks[i].id == animId then
+					table.remove(frame.tracks, i)
+				end
+			end
+		end
+	end
+	if activePlaybackTracks[animId] then
+		pcall(function() activePlaybackTracks[animId]:Stop(0) end)
+		pcall(function() activePlaybackTracks[animId]:Destroy() end)
+		activePlaybackTracks[animId] = nil
+	end
+	refreshCapturedAnimList()
+end
+
+local function removeFramesInTimeRange(tStart, tEnd)
+	local kept = {}
+	local removedDur = math.max(0, tEnd - tStart)
+	for _, frame in ipairs(recordedFrames) do
+		if frame.t < tStart or frame.t > tEnd then
+			if frame.t > tEnd then
+				frame.t = math.max(tStart, frame.t - removedDur)
+			end
+			kept[#kept + 1] = frame
+		end
+	end
+	recordedFrames = kept
+	reindexFrameTimes()
+	refreshCapturedAnimList()
+end
+
+refreshCapturedAnimList = function()
+	for _, c in ipairs(animTimelineList:GetChildren()) do c:Destroy() end
+	local segments = {}
+	local activeSegs = {}
+
+	for _, frame in ipairs(recordedFrames) do
+		local present = {}
+		for _, td in ipairs(frame.tracks or {}) do
+			present[td.id] = td
+			local seg = activeSegs[td.id]
+			if not seg then
+				seg = {
+					id = td.id,
+					name = (td.name ~= "" and td.name) or string.match(td.id, "%d+") or "Anim",
+					startT = frame.t,
+					endT = frame.t,
+				}
+				activeSegs[td.id] = seg
+				segments[#segments + 1] = seg
+			else
+				seg.endT = frame.t
+			end
+		end
+		for id in pairs(activeSegs) do
+			if not present[id] then
+				activeSegs[id] = nil
+			end
+		end
+	end
+
+	local y = 2
+	for _, seg in ipairs(segments) do
+		local dur = math.max(0.05, seg.endT - seg.startT)
+		local row = Instance.new("Frame", animTimelineList)
+		row.Size = UDim2.new(1, -6, 0, 24)
+		row.Position = UDim2.new(0, 3, 0, y)
+		row.BackgroundColor3 = Color3.fromRGB(38, 44, 56)
+		row.BorderSizePixel = 0
+
+		local info = Instance.new("TextLabel", row)
+		info.Size = UDim2.new(1, -104, 1, 0)
+		info.Position = UDim2.new(0, 6, 0, 0)
+		info.BackgroundTransparency = 1
+		info.Text = string.format("%s [%.1fs-%.1fs | %.1fs]", seg.name, seg.startT, seg.endT, dur)
+		info.TextColor3 = Color3.fromRGB(235, 240, 250)
+		info.Font = Enum.Font.SourceSans
+		info.TextSize = 11
+		info.TextXAlignment = Enum.TextXAlignment.Left
+		info.TextTruncate = Enum.TextTruncate.AtEnd
+
+		local cutTimeBtn = Instance.new("TextButton", row)
+		cutTimeBtn.Size = UDim2.new(0, 48, 0, 18)
+		cutTimeBtn.Position = UDim2.new(1, -98, 0, 3)
+		cutTimeBtn.BackgroundColor3 = Color3.fromRGB(165, 105, 45)
+		cutTimeBtn.Text = "Cut Time"
+		cutTimeBtn.TextColor3 = Color3.new(1, 1, 1)
+		cutTimeBtn.Font = Enum.Font.SourceSansBold
+		cutTimeBtn.TextSize = 10
+		cutTimeBtn.MouseButton1Click:Connect(function()
+			removeFramesInTimeRange(seg.startT, seg.endT)
+			statusLbl.Text = string.format("Cut %.1fs-%.1fs (%d frames left)", seg.startT, seg.endT, #recordedFrames)
+		end)
+
+		local delAnimBtn = Instance.new("TextButton", row)
+		delAnimBtn.Size = UDim2.new(0, 44, 0, 18)
+		delAnimBtn.Position = UDim2.new(1, -46, 0, 3)
+		delAnimBtn.BackgroundColor3 = Color3.fromRGB(175, 55, 55)
+		delAnimBtn.Text = "Del Anim"
+		delAnimBtn.TextColor3 = Color3.new(1, 1, 1)
+		delAnimBtn.Font = Enum.Font.SourceSansBold
+		delAnimBtn.TextSize = 10
+		delAnimBtn.MouseButton1Click:Connect(function()
+			removeAnimTrackById(seg.id)
+			statusLbl.Text = "Removed anim: " .. seg.name
+		end)
+
+		y += 26
+	end
+	animTimelineList.CanvasSize = UDim2.new(0, 0, 0, y + 4)
+end
+local function refreshRigList()
+	for _, c in ipairs(rigList:GetChildren()) do c:Destroy() end
+	local y = 2
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		if inst:IsA("Humanoid") and inst.Parent and inst.Parent:IsA("Model") and inst.Parent ~= ghostRig then
+			local rig = inst.Parent
+			local row = Instance.new("Frame", rigList)
+			row.Size = UDim2.new(1, -6, 0, 22)
+			row.Position = UDim2.new(0, 3, 0, y)
+			row.BackgroundColor3 = Color3.fromRGB(38, 43, 52)
+			row.BorderSizePixel = 0
+
+			local selB = Instance.new("TextButton", row)
+			selB.Size = UDim2.new(1, -48, 1, 0)
+			selB.BackgroundTransparency = 1
+			selB.Text = "  " .. rig.Name .. (rig == player.Character and " (You)" or "")
+			selB.TextColor3 = Color3.new(1, 1, 1)
+			selB.Font = Enum.Font.SourceSans
+			selB.TextSize = 12
+			selB.TextXAlignment = Enum.TextXAlignment.Left
+			selB.MouseButton1Click:Connect(function() setTarget(rig) end)
+
+			local delB = Instance.new("TextButton", row)
+			delB.Size = UDim2.new(0, 44, 0, 18)
+			delB.Position = UDim2.new(1, -46, 0, 2)
+			delB.BackgroundColor3 = Color3.fromRGB(165, 55, 55)
+			delB.Text = "Remove"
+			delB.TextColor3 = Color3.new(1, 1, 1)
+			delB.Font = Enum.Font.SourceSansBold
+			delB.TextSize = 11
+			delB.MouseButton1Click:Connect(function()
+				if targetModel == rig then setTarget(nil) end
+				pcall(function() rig:Destroy() end)
+				task.defer(refreshRigList)
+			end)
+			y += 24
+		end
+	end
+	rigList.CanvasSize = UDim2.new(0, 0, 0, y + 4)
+end
+
+local function buildFallbackGhost()
+	local m = Instance.new("Model")
+	m.Name = "MoCap_Ghost"
+	local hrp = Instance.new("Part", m)
+	hrp.Name = "HumanoidRootPart"
+	hrp.Size = Vector3.new(2, 2, 1)
+	hrp.Anchored = true
+	hrp.CanCollide = false
+	hrp.Transparency = 0.45
+	hrp.Color = Color3.fromRGB(80, 195, 255)
+	hrp.Material = Enum.Material.Neon
+	m.PrimaryPart = hrp
+	return m
+end
+
+local function applyFrameToGhost(ghost, frame)
+	if not ghost or not frame then return end
+	for _, p in ipairs(ghost:GetDescendants()) do
+		if p:IsA("BasePart") and frame.parts[p.Name] then
+			p.CFrame = CFrame.new(table.unpack(frame.parts[p.Name]))
+		end
+	end
+	if ghost.PrimaryPart and frame.rootCF then
+		ghost.PrimaryPart.CFrame = CFrame.new(table.unpack(frame.rootCF))
+	end
+end
+
+local function syncLayeredTracksOnChar(char, frameTracks)
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum)
+	if not animator then return end
+
+	local needed = {}
+	for _, td in ipairs(frameTracks or {}) do
+		needed[td.id] = td
+		local tr = activePlaybackTracks[td.id]
+		if not tr then
+			local animObj = Instance.new("Animation")
+			animObj.AnimationId = td.id
+			local okL, loaded = pcall(function() return animator:LoadAnimation(animObj) end)
+			animObj:Destroy()
+			if okL and loaded then
+				loaded.Looped = true
+				pcall(function() loaded:Play(0, td.weight, 0) end)
+				activePlaybackTracks[td.id] = loaded
+				tr = loaded
+			end
+		end
+		if tr then
+			if not tr.IsPlaying then pcall(function() tr:Play(0, td.weight, 0) end) end
+			pcall(function()
+				tr.TimePosition = td.timePos
+				tr:AdjustWeight(td.weight, 0)
+				tr:AdjustSpeed(0)
+			end)
+		end
+	end
+
+	for id, tr in pairs(activePlaybackTracks) do
+		if not needed[id] then
+			pcall(function() tr:Stop(0.05) end)
+			pcall(function() tr:Destroy() end)
+			activePlaybackTracks[id] = nil
+		end
+	end
+end
+
+local function stopRecording()
+	isRecording = false
+	if recordConn then recordConn:Disconnect(); recordConn = nil end
+	btnRec.Text = "Record"
+	btnRec.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+	refreshCapturedAnimList()
+	statusLbl.Text = string.format("Recorded %d frames", #recordedFrames)
+end
+
+local function stopSelfPlayback()
+	isPlayingSelf = false
+	if playConn then playConn:Disconnect(); playConn = nil end
+	restoreMyMotors()
+	btnPlay.Text = "Play on Me"
+	btnPlay.BackgroundColor3 = Color3.fromRGB(46, 155, 85)
+end
+
+local function stopWorldViewer()
+	isViewingWorld = false
+	isViewerPaused = false
+	followGhostCam = false
+	btnCamGhost.Text = "Cam: Free"
+	btnPauseView.Text = "Pause"
+	if viewConn then viewConn:Disconnect(); viewConn = nil end
+	if ghostRig then ghostRig:Destroy(); ghostRig = nil end
+	local cam = workspace.CurrentCamera
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if cam and hum then cam.CameraSubject = hum end
+	btnView.Text = "World Replay"
+	btnView.BackgroundColor3 = Color3.fromRGB(35, 135, 195)
+	timelineFill.Size = UDim2.new(0, 0, 1, 0)
+end
+
+btnRec.MouseButton1Click:Connect(function()
+	if isRecording then stopRecording() return end
+	if isPlayingSelf then stopSelfPlayback() end
+	if isViewingWorld then stopWorldViewer() end
+	if not targetModel or not targetModel.Parent then setTarget(findNearestRig()) end
+	if not targetModel then statusLbl.Text = "No target rig found" return end
+
+	if recordedRigTemplate then recordedRigTemplate:Destroy(); recordedRigTemplate = nil end
+	recordedRigTemplate = cloneRigTemplate(targetModel)
+	table.clear(recordedFrames)
+	refreshCapturedAnimList()
+	isRecording = true
+	btnRec.Text = "Stop Rec"
+	btnRec.BackgroundColor3 = Color3.fromRGB(230, 125, 35)
+	local t0 = os.clock()
+	recordConn = RunService.Heartbeat:Connect(function()
+		local pose = capturePose(targetModel)
+		if pose then
+			pose.t = os.clock() - t0
+			recordedFrames[#recordedFrames + 1] = pose
+			statusLbl.Text = string.format("Recording: %d frames (%.1fs) | %d tracks", #recordedFrames, pose.t, #pose.tracks)
+		else
+			stopRecording()
+		end
+	end)
+end)
+
+btnPlay.MouseButton1Click:Connect(function()
+	if isPlayingSelf then stopSelfPlayback() statusLbl.Text = "Stopped self playback" return end
+	if isRecording then stopRecording() end
+	if isViewingWorld then stopWorldViewer() end
+	if #recordedFrames == 0 then statusLbl.Text = "No frames recorded" return end
+
+	local char = player.Character
+	if not char then return end
+	local animate = char:FindFirstChild("Animate")
+	if animate and animate:IsA("LocalScript") then animate.Disabled = true end
+	for _, m in ipairs(char:GetDescendants()) do
+		if m:IsA("Motor6D") then originalMotorC0[m] = m.C0 end
+	end
+
+	isPlayingSelf = true
+	btnPlay.Text = "Stop Self"
+	btnPlay.BackgroundColor3 = Color3.fromRGB(210, 130, 40)
+
+	local idx = 1
+	local elapsed = 0
+	playConn = RunService.Stepped:Connect(function(_, dt)
+		local c = player.Character
+		if not c or #recordedFrames == 0 then stopSelfPlayback() return end
+		elapsed += dt * playbackSpeed
+		while idx < #recordedFrames and recordedFrames[idx + 1].t <= elapsed do
+			idx += 1
+		end
+		local frame = recordedFrames[idx]
+		if frame then
+			syncLayeredTracksOnChar(c, frame.tracks)
+			for _, desc in ipairs(c:GetDescendants()) do
+				if desc:IsA("Motor6D") and frame.motors[desc.Name] then
+					desc.Transform = CFrame.new(table.unpack(frame.motors[desc.Name]))
+				end
+			end
+			tracksLbl.Text = string.format("Playing: %.1fs | %d tracks", elapsed, #(frame.tracks or {}))
+		end
+		if idx >= #recordedFrames then
+			if loopPlayback then idx = 1; elapsed = 0 else stopSelfPlayback() end
+		end
+	end)
+end)
+
+btnView.MouseButton1Click:Connect(function()
+	if isViewingWorld then stopWorldViewer() statusLbl.Text = "Closed World Replay" return end
+	if isRecording then stopRecording() end
+	if isPlayingSelf then stopSelfPlayback() end
+	if #recordedFrames == 0 then statusLbl.Text = "Record or load a clip first" return end
+
+	ghostRig = (recordedRigTemplate and recordedRigTemplate:Clone()) or cloneRigTemplate(targetModel or player.Character) or buildFallbackGhost()
+	ghostRig.Name = "MoCap_GhostViewer"
+	for _, p in ipairs(ghostRig:GetDescendants()) do
+		if p:IsA("BasePart") then
+			p.Transparency = math.clamp(p.Transparency + 0.3, 0.25, 0.75)
+		end
+	end
+	local hl = Instance.new("Highlight", ghostRig)
+	hl.FillColor = Color3.fromRGB(65, 190, 255)
+	hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+	hl.FillTransparency = 0.55
+	ghostRig.Parent = workspace
+
+	isViewingWorld = true
+	isViewerPaused = false
+	viewElapsed = 0
+	btnView.Text = "Stop Replay"
+	btnView.BackgroundColor3 = Color3.fromRGB(210, 130, 40)
+
+	viewConn = RunService.RenderStepped:Connect(function(dt)
+		if not ghostRig or not ghostRig.Parent or #recordedFrames == 0 then stopWorldViewer() return end
+		local totalDur = math.max(recordedFrames[#recordedFrames].t, 0.01)
+		if not isViewerPaused then
+			viewElapsed += dt * playbackSpeed
+			if viewElapsed > totalDur then
+				if loopPlayback then viewElapsed = 0 else viewElapsed = totalDur; isViewerPaused = true; btnPauseView.Text = "Play" end
+			end
+		end
+		local idx = 1
+		for i = 1, #recordedFrames do
+			if recordedFrames[i].t <= viewElapsed then idx = i else break end
+		end
+		local frame = recordedFrames[idx]
+		applyFrameToGhost(ghostRig, frame)
+		timelineFill.Size = UDim2.new(math.clamp(viewElapsed / totalDur, 0, 1), 0, 1, 0)
+		tracksLbl.Text = string.format("Replay: %.1fs / %.1fs | %d tracks", viewElapsed, totalDur, #(frame.tracks or {}))
+		statusLbl.Text = string.format("World Replay: Frame %d/%d", idx, #recordedFrames)
+	end)
+end)
+
+timelineBg.MouseButton1Down:Connect(function(x)
+	if not isViewingWorld or #recordedFrames == 0 then return end
+	local pct = math.clamp((x - timelineBg.AbsolutePosition.X) / math.max(timelineBg.AbsoluteSize.X, 1), 0, 1)
+	local totalDur = math.max(recordedFrames[#recordedFrames].t, 0.01)
+	viewElapsed = pct * totalDur
+end)
+
+btnPauseView.MouseButton1Click:Connect(function()
+	if not isViewingWorld then return end
+	isViewerPaused = not isViewerPaused
+	btnPauseView.Text = isViewerPaused and "Play" or "Pause"
+end)
+
+local speeds = { 0.5, 1, 1.5, 2 }
+local speedIdx = 2
+btnSpeedView.MouseButton1Click:Connect(function()
+	speedIdx = (speedIdx % #speeds) + 1
+	playbackSpeed = speeds[speedIdx]
+	btnSpeedView.Text = string.format("%.1fx", playbackSpeed)
+end)
+
+btnCamGhost.MouseButton1Click:Connect(function()
+	if not isViewingWorld or not ghostRig then return end
+	followGhostCam = not followGhostCam
+	btnCamGhost.Text = followGhostCam and "Cam: Ghost" or "Cam: Free"
+	local cam = workspace.CurrentCamera
+	local hum = followGhostCam and ghostRig:FindFirstChildOfClass("Humanoid") or (player.Character and player.Character:FindFirstChildOfClass("Humanoid"))
+	if cam and hum then cam.CameraSubject = hum end
+end)
+
+btnTpGhost.MouseButton1Click:Connect(function()
+	local myHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local gHrp = ghostRig and (ghostRig:FindFirstChild("HumanoidRootPart") or ghostRig.PrimaryPart)
+	if myHrp and gHrp then myHrp.CFrame = gHrp.CFrame * CFrame.new(0, 0, 4) end
+end)
+
+btnSelf.MouseButton1Click:Connect(function() setTarget(player.Character) end)
+btnNearest.MouseButton1Click:Connect(function() setTarget(findNearestRig()) end)
+btnPick.MouseButton1Click:Connect(function()
+	statusLbl.Text = "Tap/click any NPC or player..."
+	local mouse = player:GetMouse()
+	local conn
+	conn = mouse.Button1Down:Connect(function()
+		conn:Disconnect()
+		local rig = getRigFromObject(mouse.Target)
+		if rig then setTarget(rig); statusLbl.Text = "Selected: " .. rig.Name end
+	end)
+end)
+
+btnLoop.MouseButton1Click:Connect(function()
+	loopPlayback = not loopPlayback
+	btnLoop.Text = loopPlayback and "Loop: ON" or "Loop: OFF"
+end)
+
+btnClear.MouseButton1Click:Connect(function()
+	stopRecording(); stopSelfPlayback(); stopWorldViewer()
+	table.clear(recordedFrames)
+	refreshCapturedAnimList()
+	statusLbl.Text = "Cleared (0 frames)"
+end)
+
+btnRemoveT.MouseButton1Click:Connect(function()
+	if targetModel and targetModel.Parent then
+		local name = targetModel.Name
+		pcall(function() targetModel:Destroy() end)
+		setTarget(nil); refreshRigList()
+		statusLbl.Text = "Removed " .. name
+	end
+end)
+
+btnSave.MouseButton1Click:Connect(function()
+	if not writefile or #recordedFrames == 0 then statusLbl.Text = "Nothing to save" return end
+	local name = string.gsub(clipBox.Text, "[^%w_%-]", "")
+	if name == "" then name = "clip_" .. tostring(os.time()) end
+	writefile(SAVE_FOLDER .. "/" .. name .. ".json", HttpService:JSONEncode(recordedFrames))
+	statusLbl.Text = "Saved: " .. name .. ".json"
+end)
+
+btnLoad.MouseButton1Click:Connect(function()
+	if not (isfile and readfile) then return end
+	local name = string.gsub(clipBox.Text, "[^%w_%-]", "")
+	local path = SAVE_FOLDER .. "/" .. name .. ".json"
+	if isfile(path) then
+		local ok, decoded = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
+		if ok and type(decoded) == "table" then
+			recordedFrames = decoded
+			refreshCapturedAnimList()
+			statusLbl.Text = string.format("Loaded %s (%d frames)", name, #recordedFrames)
+		end
+	else
+		statusLbl.Text = "File not found: " .. name
+	end
+end)
+
+local trackMonitor = RunService.Heartbeat:Connect(function()
+	if isPlayingSelf or isViewingWorld or not targetModel or not targetModel.Parent then return end
+	local tracks = getPlayingTracks(targetModel)
+	if #tracks > 0 then
+		local names = {}
+		for _, t in ipairs(tracks) do
+			names[#names + 1] = string.format("%s(%.1fs)", t.name, t.timePos)
+		end
+		tracksLbl.Text = string.format("Active (%d): %s", #tracks, table.concat(names, ", "))
+	else
+		tracksLbl.Text = "Active Tracks: 0"
+	end
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	if trackMonitor then trackMonitor:Disconnect() end
+	stopRecording(); stopSelfPlayback(); stopWorldViewer()
+	if recordedRigTemplate then recordedRigTemplate:Destroy() end
+	local c = player.Character
+	local animate = c and c:FindFirstChild("Animate")
+	if animate and animate:IsA("LocalScript") then animate.Disabled = false end
+	gui:Destroy()
+end)
+
+setTarget(player.Character)
+refreshRigList()
